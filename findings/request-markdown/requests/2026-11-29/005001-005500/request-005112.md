@@ -1,0 +1,23 @@
+# Request 005112
+
+Sanitized public projection. Raw addresses, headers, query values, credentials, targets, and unreviewed text are not published.
+
+```json
+{
+  "id": 5112,
+  "time": "2026-11-29T16:58:12.521863531Z",
+  "origin": "outside",
+  "method": "GET",
+  "route": "/unmatched",
+  "port": 8188,
+  "status": 404,
+  "agent": "curl",
+  "probe": "llm_api",
+  "query": false,
+  "capturedBytes": 0,
+  "bodyState": "none",
+  "bodyTruncated": false,
+  "fields": [],
+  "prompt": null
+}
+```
