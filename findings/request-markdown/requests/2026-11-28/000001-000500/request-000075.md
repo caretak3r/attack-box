@@ -1,0 +1,23 @@
+# Request 000075
+
+Sanitized public projection. Raw addresses, headers, query values, credentials, targets, and unreviewed text are not published.
+
+```json
+{
+  "id": 75,
+  "time": "2026-11-28T00:18:45.112493303Z",
+  "origin": "outside",
+  "method": "GET",
+  "route": "/unmatched",
+  "port": 443,
+  "status": 404,
+  "agent": "curl",
+  "probe": "root",
+  "query": false,
+  "capturedBytes": 0,
+  "bodyState": "none",
+  "bodyTruncated": false,
+  "fields": [],
+  "prompt": null
+}
+```
