@@ -1,0 +1,39 @@
+# Request 004360
+
+Sanitized public projection. Raw addresses, headers, query values, credentials, targets, and unreviewed text are not published.
+
+```json
+{
+  "id": 4360,
+  "time": "2026-11-28T15:26:39.207198907Z",
+  "origin": "outside",
+  "method": "POST",
+  "route": "/v1/chat/completions",
+  "port": 4000,
+  "status": 200,
+  "agent": "curl",
+  "probe": null,
+  "query": false,
+  "capturedBytes": 90,
+  "bodyState": "json-object",
+  "bodyTruncated": false,
+  "fields": [
+    [
+      "max_tokens",
+      "number"
+    ],
+    [
+      "messages",
+      "array"
+    ],
+    [
+      "model",
+      "string"
+    ]
+  ],
+  "prompt": {
+    "characters": 2,
+    "text": "hi"
+  }
+}
+```
