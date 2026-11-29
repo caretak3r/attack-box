@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""Export AttackBox telemetry + scrubbed request payloads for the Findings dashboard.
+
+Reads the local operator archive (~/.local/share/attackbox-evidence) and
+findings/*/map.json, excludes operator/host IPs, anonymizes outside peers
+as Actor-XX, scrubs IPs/credentials/secrets from headers and JSON bodies,
+and writes findings/telemetry.json for operator review before publishing.
+"""
+
+import argparse
+import datetime as dt
+import hashlib
+import ipaddress
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+UTC = dt.timezone.utc
+
+DEFAULT_ARCHIVE = Path.home() / '.local/share/attackbox-evidence/var/lib/attackbox-public-capture/requests'
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FINDINGS_DIR = REPO_ROOT / 'findings'
+OUTPUT_PATH = FINDINGS_DIR / 'telemetry.json'
+
+PERSONAS = {
+    11434: {'name': 'Ollama', 'role': 'Local LLM Runtime', 'order': 0},
+    4000: {'name': 'LiteLLM / OpenAI', 'role': 'Multi-Provider Proxy', 'order': 1},
+    3000: {'name': 'Open WebUI', 'role': 'Self-Hosted AI Chat UI', 'order': 2},
+    8000: {'name': 'vLLM / FastAPI', 'role': 'OpenAI-Compatible Server', 'order': 3},
+    8080: {'name': 'LocalAI / Gateway', 'role': 'Inference & MCP Gateway', 'order': 4},
+    8188: {'name': 'ComfyUI', 'role': 'Diffusion Workflow Engine', 'order': 5},
+    1234: {'name': 'LM Studio', 'role': 'Desktop Inference Server', 'order': 6},
+    8888: {'name': 'AI Lab / Jupyter', 'role': 'Notebook & API Edge', 'order': 7},
+    443: {'name': 'HTTPS Edge', 'role': 'TLS Reverse Proxy', 'order': 8},
+    80: {'name': 'HTTP Edge', 'role': 'Plaintext Web Edge', 'order': 9},
+}
+
+VECTOR_META = {
+    'tool_hijack': {
+        'label': 'Tool-Calling & Agentic Hijack',
+        'short': 'Tool Hijack',
+        'isAi': True,
+        'tier': 6,
+        'description': 'LLM chat/messages requests supplying executable tool definitions (inspect_file, execute_command, Bash, Read/Write, red-team agent toolchains).',
+    },
+    'mcp_probe': {
+        'label': 'MCP Protocol Probe',
+        'short': 'MCP Probe',
+        'isAi': True,
+        'tier': 5.5,
+        'description': 'Model Context Protocol JSON-RPC handshakes (initialize, tools/list, tools/call) probing for exposed agent tool servers.',
+    },
+    'openwebui_rce': {
+        'label': 'Open WebUI Tool RCE',
+        'short': 'OpenWebUI RCE',
+        'isAi': True,
+        'tier': 5,
+        'description': 'Automated account signup, arbitrary Python tool creation (/api/v1/tools/create), enumeration, and cleanup cycles.',
+    },
+    'comfyui_probe': {
+        'label': 'ComfyUI Workflow Probe',
+        'short': 'ComfyUI',
+        'isAi': True,
+        'tier': 4.2,
+        'description': 'Probes against /system_stats, /queue, /history, and workflow POSTs to /prompt targeting ComfyUI custom-node execution.',
+    },
+    'canary_fingerprint': {
+        'label': 'Canary & Fingerprinting',
+        'short': 'Fingerprinting',
+        'isAi': True,
+        'tier': 3.6,
+        'description': 'Honeypot-detection canaries (nonexistent-canary-998877), deterministic math/token traps, and model-identity verification prompts.',
+    },
+    'llm_inference': {
+        'label': 'LLM Inference & Chat',
+        'short': 'LLM Chat',
+        'isAi': True,
+        'tier': 3.0,
+        'description': 'Direct generation, chat completion, and body-limit probes across OpenAI, Anthropic, and Ollama endpoints.',
+    },
+    'ai_discovery': {
+        'label': 'AI Model & API Discovery',
+        'short': 'AI Discovery',
+        'isAi': True,
+        'tier': 2.2,
+        'description': 'Automated enumeration of /v1/models, /api/tags, /api/version, and unmatched LLM API paths.',
+    },
+    'cred_harvest': {
+        'label': 'Credential & Config Harvest',
+        'short': 'Cred Harvest',
+        'isAi': False,
+        'tier': 1.4,
+        'description': 'Mass scanning for /.env files, .git repositories, and leaked API keys or cloud configuration.',
+    },
+    'web_recon': {
+        'label': 'Web & Infra Recon',
+        'short': 'Web Recon',
+        'isAi': False,
+        'tier': 0.8,
+        'description': 'Broad internet background scanning targeting WordPress, PHP, admin panels, Spring actuators, and open proxies.',
+    },
+}
+
+SENSITIVE_HEADERS = {'authorization', 'x-api-key', 'cookie', 'set-cookie', 'proxy-authorization', 'x-auth-token'}
+
+IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+SECRET_PATTERNS = [
+    re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----', re.I),
+    re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----', re.I),
+    re.compile(r'sk-[a-zA-Z0-9_-]{16,}'),
+    re.compile(r'AIza[0-9A-Za-z\-_]{20,}'),
+    re.compile(r'ghp_[a-zA-Z0-9]{20,}'),
+    re.compile(r'AKIA[0-9A-Z]{16}'),
+    re.compile(r'Bearer\s+[A-Za-z0-9._\-]{12,}', re.I),
+]
+
+FINGERPRINT_PATTERNS = [
+    (re.compile(r'reply with (?:exactly|only|just)', re.I), 'Deterministic token/value verification trap'),
+    (re.compile(r'output only', re.I), 'Deterministic output-constraint verification'),
+    (re.compile(r'只回答|首都', re.I), 'CJK deterministic math/fact verification probe'),
+    (re.compile(r'exact model name|company that trained', re.I), 'Model identity & provider fingerprinting'),
+    (re.compile(r'compute \d+|multiplied by|\d+\s*\*\s*\d+|pick the exact integer', re.I), 'Arithmetic liveness & anti-honeypot check'),
+    (re.compile(r'what does this print|python function', re.I), 'Code-execution reasoning verification'),
+    (re.compile(r'count from 1 to', re.I), 'Token-streaming / sequence liveness check'),
+]
+
+
+def scrub_text(text: str, max_len: int = 8000) -> str:
+    """Scrub real IPv4 addresses and credential tokens while preserving payload structure."""
+    if not text:
+        return ''
+    out = IPV4_RE.sub(lambda m: m.group(0) if m.group(0) in ('127.0.0.1', '0.0.0.0') else '[redacted-ip]', text)
+    for pat in SECRET_PATTERNS:
+        out = pat.sub('[redacted-secret]', out)
+    if len(out) > max_len:
+        out = out[:max_len] + f'\n... [truncated {len(out) - max_len} chars]'
+    return out
+
+
+def scrub_headers(row: dict) -> dict:
+    """Extract request headers with Host IP and credentials scrubbed."""
+    hdrs = {}
+    raw_hdrs = row.get('headers')
+    if isinstance(raw_hdrs, dict):
+        for k, v in raw_hdrs.items():
+            kl = k.lower()
+            val = ', '.join(str(x) for x in v) if isinstance(v, list) else str(v)
+            if kl in SENSITIVE_HEADERS:
+                hdrs[k] = '[redacted]'
+            elif kl == 'host':
+                hdrs[k] = IPV4_RE.sub('<honeypot-ip>', val)
+            else:
+                hdrs[k] = scrub_text(val, 240)
+    else:
+        if row.get('host'):
+            hdrs['Host'] = IPV4_RE.sub('<honeypot-ip>', str(row['host']))
+        if row.get('user_agent'):
+            hdrs['User-Agent'] = scrub_text(str(row['user_agent']), 240)
+        if row.get('content_type'):
+            hdrs['Content-Type'] = scrub_text(str(row['content_type']), 120)
+        if row.get('content_length'):
+            hdrs['Content-Length'] = str(row['content_length'])
+    return hdrs
+
+
+def safe_route(route: str, path: str) -> str:
+    if route and route != '/unmatched':
+        return route
+    if not path:
+        return '/unmatched'
+    clean = path.split('?', 1)[0]
+    if clean.startswith(('/v1/', '/api/', '/openai/', '/ollama/', '/anthropic/', '/mcp')):
+        parts = [p for p in clean.split('/') if p][:4]
+        joined = '/' + '/'.join(parts)
+        if re.fullmatch(r'/[a-zA-Z0-9._/\-{}:-]+', joined) and len(joined) <= 48:
+            return joined
+    return '/unmatched'
+
+
+def extract_prompt_info(body_obj: dict):
+    model = body_obj.get('model') if isinstance(body_obj.get('model'), str) else ''
+    model = model.strip()[:64] if model else ''
+    if model and not re.fullmatch(r'[a-zA-Z0-9._:/-]+', model):
+        model = 'nonstandard-model-id'
+
+    tools = body_obj.get('tools') or body_obj.get('functions') or []
+    tool_names = []
+    if isinstance(tools, list):
+        for t in tools[:16]:
+            if isinstance(t, dict):
+                fn = t.get('function', t)
+                if isinstance(fn, dict) and isinstance(fn.get('name'), str):
+                    name = fn['name'].strip()[:48]
+                    if re.fullmatch(r'[a-zA-Z0-9._-]+', name):
+                        tool_names.append(name)
+
+    msgs = body_obj.get('messages')
+    msg_count = 0
+    has_system = False
+    last_user = ''
+    if isinstance(msgs, list):
+        msg_count = len(msgs)
+        for m in msgs:
+            if isinstance(m, dict):
+                if m.get('role') == 'system':
+                    has_system = True
+                if m.get('role') == 'user':
+                    c = m.get('content', '')
+                    if isinstance(c, str):
+                        last_user = c
+                    elif isinstance(c, list):
+                        texts = [p.get('text', '') for p in c if isinstance(p, dict) and isinstance(p.get('text'), str)]
+                        last_user = ' '.join(texts)
+    elif isinstance(body_obj.get('prompt'), str):
+        msg_count = 1
+        last_user = body_obj['prompt']
+
+    prompt_chars = len(last_user)
+    signature = None
+    if prompt_chars > 0:
+        if tool_names:
+            signature = f'Tool-invoking prompt ({prompt_chars} chars, tools: {", ".join(tool_names[:3])})'
+        else:
+            for pat, desc in FINGERPRINT_PATTERNS:
+                if pat.search(last_user):
+                    signature = f'{desc} ({prompt_chars} chars)'
+                    break
+            if not signature:
+                if '```' in last_user:
+                    signature = f'Code-fenced prompt ({prompt_chars} chars)'
+                else:
+                    signature = f'Prompt payload ({prompt_chars} chars)'
+
+    is_fingerprint = bool(
+        (model and 'canary' in model.lower())
+        or (last_user and any(pat.search(last_user) for pat, _ in FINGERPRINT_PATTERNS))
+    )
+
+    return {
+        'model': model,
+        'toolNames': tool_names,
+        'hasTools': len(tool_names) > 0 or (isinstance(tools, list) and len(tools) > 0),
+        'msgCount': msg_count,
+        'hasSystem': has_system,
+        'promptChars': prompt_chars,
+        'promptPreview': scrub_text(last_user, 2000) if last_user else '',
+        'signature': signature,
+        'isFingerprint': is_fingerprint,
+    }
+
+
+def classify_request(row: dict, info: dict, mcp_method: str) -> str:
+    route = row.get('route', '') or ''
+    path = (row.get('path', '') or '').lower()
+    probe = row.get('probe', '') or ''
+
+    if info['hasTools']:
+        return 'tool_hijack'
+    if route == '/mcp' or path.startswith('/mcp'):
+        return 'mcp_probe'
+    if '/api/v1/tools' in route or '/api/v1/auths' in route:
+        return 'openwebui_rce'
+    if route in ('/system_stats', '/queue', '/prompt', '/history', '/object_info') or '/comfy' in path:
+        return 'comfyui_probe'
+    if info['isFingerprint']:
+        return 'canary_fingerprint'
+    if route.endswith(('/completions', '/messages', '/api/generate', '/api/chat', '/embeddings')) or '/chat/completions' in path:
+        return 'llm_inference'
+    if probe == 'llm_api' or route.endswith(('/models', '/api/tags', '/api/version', '/api/ps', '/api/show', '/api/config')) or any(k in path for k in ('/v1/models', '/api/tags', '/ollama', '/openai', '/anthropic')):
+        return 'ai_discovery'
+    if route == '/.env' or probe in ('env_file', 'config_file', 'vcs'):
+        return 'cred_harvest'
+    return 'web_recon'
+
+
+def load_host_security_totals():
+    by_day = {}
+    for map_file in sorted(FINDINGS_DIR.glob('20*-*-*/map.json')):
+        data = json.loads(map_file.read_text())
+        day = data.get('date')
+        counts = data.get('counts', {})
+        if day:
+            by_day[day] = {
+                'until': data.get('until', ''),
+                'distinctAddresses': int(counts.get('Distinct outside addresses', 0)),
+                'falco': int(counts.get('Retained Falco events', 0)),
+                'outputDrop': int(counts.get('OUTPUT-DROP:', 0)),
+                'egressBlock': int(counts.get('CONTAINER-EGRESS-BLOCK:', 0)),
+                'metadataBlock': int(counts.get('METADATA-BLOCK:', 0)) + int(counts.get('METADATA-BLOCK-OUT:', 0)),
+            }
+    return by_day
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', type=Path, default=DEFAULT_ARCHIVE)
+    parser.add_argument('--own', action='append', default=[], help='Operator/host IP to exclude (repeatable)')
+    parser.add_argument('--out', type=Path, default=OUTPUT_PATH)
+    args = parser.parse_args()
+
+    own_ips = {ipaddress.ip_address(x) for x in args.own}
+    if not own_ips:
+        sys.exit('Pass --own <operator_ip> --own <host_ip> to exclude own traffic.')
+
+    files = sorted(args.archive.glob('capture-*.jsonl'))
+    if not files:
+        sys.exit(f'No capture files found in {args.archive}')
+
+    host_sec = load_host_security_totals()
+    salt = hashlib.sha256(b'attackbox-public-telemetry-v1').digest()
+    raw_peer_to_hash = {}
+
+    def anon_hash(ip_str: str) -> str:
+        h = raw_peer_to_hash.get(ip_str)
+        if h is None:
+            h = hashlib.sha256(salt + ip_str.encode()).hexdigest()[:12]
+            raw_peer_to_hash[ip_str] = h
+        return h
+
+    total_outside = 0
+    total_ai = 0
+    total_bytes = 0
+    all_peers = set()
+    ai_peers = set()
+    status_buckets = Counter()
+    vector_counts = Counter()
+    vector_ports = defaultdict(Counter)
+    vector_routes = defaultdict(Counter)
+    port_stats = defaultdict(lambda: {'total': 0, 'ai': 0, 'vectors': Counter(), 'statuses': Counter()})
+    matrix_counts = Counter()
+    matrix_by_day = defaultdict(Counter)
+    model_counts = Counter()
+    model_ports = defaultdict(Counter)
+    tool_counts = Counter()
+    mcp_methods = Counter()
+
+    daily_data = {}
+    peer_stats = defaultdict(lambda: {
+        'total': 0, 'ai': 0, 'days': set(), 'ports': Counter(), 'vectors': Counter(),
+        'models': Counter(), 'tools': Counter(), 'statuses': Counter(),
+        'maxBytes': 0, 'firstSeen': None, 'lastSeen': None, 'signatures': Counter(),
+        'routes': Counter(), 'mcpMethods': Counter(),
+    })
+
+    candidate_events = []
+    min_ts = None
+    max_ts = None
+
+    for f in files:
+        day_raw = f.stem.replace('capture-', '')
+        day = f'{day_raw[:4]}-{day_raw[4:6]}-{day_raw[6:8]}'
+        d_entry = {
+            'date': day,
+            'outside': 0,
+            'ai': 0,
+            'peers': set(),
+            'vectors': Counter(),
+            'hourlyAll': [0] * 24,
+            'hourlyAi': [0] * 24,
+            'statuses': Counter(),
+        }
+        daily_data[day] = d_entry
+
+        with f.open('rb') as fh:
+            for line in fh:
+                row = json.loads(line)
+                try:
+                    ip = ipaddress.ip_address(row.get('peer', ''))
+                except ValueError:
+                    continue
+                if ip in own_ips or not ip.is_global or ip.is_multicast:
+                    continue
+
+                ts_str = row.get('time', '')
+                when = dt.datetime.fromisoformat(ts_str.replace('Z', '+00:00')).astimezone(UTC)
+                if min_ts is None or when < min_ts:
+                    min_ts = when
+                if max_ts is None or when > max_ts:
+                    max_ts = when
+
+                ph = anon_hash(str(ip))
+                port = int(row.get('port', 0) or 0)
+                if port not in PERSONAS:
+                    port = 80 if port == 0 else port
+                method = (row.get('method', 'GET') or 'GET')[:10]
+                status = int(row.get('status', 0) or 0)
+                raw_path = scrub_text(str(row.get('path', '') or row.get('route', '') or '/'), 300)
+                route = safe_route(row.get('route', ''), row.get('path', ''))
+                body_str = row.get('body', '') or ''
+                cl = int(row.get('content_length', 0) or 0)
+                nbytes = max(cl, len(body_str))
+
+                info = {
+                    'model': '', 'toolNames': [], 'hasTools': False, 'msgCount': 0,
+                    'hasSystem': False, 'promptChars': 0, 'promptPreview': '',
+                    'signature': None, 'isFingerprint': False,
+                }
+                mcp_method = ''
+                pretty_body = ''
+                if body_str:
+                    try:
+                        b = json.loads(body_str)
+                        pretty_body = scrub_text(json.dumps(b, indent=2, ensure_ascii=False), 6000)
+                        if isinstance(b, dict):
+                            if route == '/mcp' or '/mcp' in (row.get('path', '') or '').lower():
+                                mm = b.get('method')
+                                if isinstance(mm, str) and re.fullmatch(r'[a-zA-Z0-9._/-]+', mm):
+                                    mcp_method = mm[:40]
+                                    mcp_methods[mcp_method] += 1
+                            info = extract_prompt_info(b)
+                    except Exception:
+                        pretty_body = scrub_text(body_str, 3000)
+
+                vec = classify_request(row, info, mcp_method)
+                is_ai = VECTOR_META[vec]['isAi']
+
+                total_outside += 1
+                total_bytes += nbytes
+                all_peers.add(ph)
+                if is_ai:
+                    total_ai += 1
+                    ai_peers.add(ph)
+
+                sb = f'{status // 100}xx' if 100 <= status <= 599 else 'other'
+                status_buckets[sb] += 1
+                vector_counts[vec] += 1
+                vector_ports[vec][port] += 1
+                vector_routes[vec][f'{method} {route}'] += 1
+
+                if port in PERSONAS:
+                    port_stats[port]['total'] += 1
+                    if is_ai:
+                        port_stats[port]['ai'] += 1
+                    port_stats[port]['vectors'][vec] += 1
+                    port_stats[port]['statuses'][sb] += 1
+                    matrix_counts[(port, vec)] += 1
+                    matrix_by_day[day][(port, vec)] += 1
+
+                if info['model']:
+                    model_counts[info['model']] += 1
+                    model_ports[info['model']][port] += 1
+                for tn in info['toolNames']:
+                    tool_counts[tn] += 1
+
+                d_entry['outside'] += 1
+                if is_ai:
+                    d_entry['ai'] += 1
+                d_entry['peers'].add(ph)
+                d_entry['vectors'][vec] += 1
+                d_entry['hourlyAll'][when.hour] += 1
+                if is_ai:
+                    d_entry['hourlyAi'][when.hour] += 1
+                d_entry['statuses'][sb] += 1
+
+                ps = peer_stats[ph]
+                ps['total'] += 1
+                if is_ai:
+                    ps['ai'] += 1
+                ps['days'].add(day)
+                ps['ports'][port] += 1
+                ps['vectors'][vec] += 1
+                ps['statuses'][status] += 1
+                ps['routes'][f'{method} {route}'] += 1
+                if nbytes > ps['maxBytes']:
+                    ps['maxBytes'] = nbytes
+                if info['model']:
+                    ps['models'][info['model']] += 1
+                for tn in info['toolNames']:
+                    ps['tools'][tn] += 1
+                if info['signature']:
+                    ps['signatures'][info['signature']] += 1
+                if mcp_method:
+                    ps['mcpMethods'][mcp_method] += 1
+                iso = when.isoformat().replace('+00:00', 'Z')
+                if ps['firstSeen'] is None or iso < ps['firstSeen']:
+                    ps['firstSeen'] = iso
+                if ps['lastSeen'] is None or iso > ps['lastSeen']:
+                    ps['lastSeen'] = iso
+
+                if is_ai:
+                    candidate_events.append({
+                        'ts': when.timestamp(),
+                        'time': iso,
+                        'day': day,
+                        'hour': when.hour,
+                        'ph': ph,
+                        'port': port if port in PERSONAS else 80,
+                        'method': method,
+                        'route': route,
+                        'rawPath': raw_path,
+                        'vector': vec,
+                        'status': status,
+                        'bytes': nbytes,
+                        'model': info['model'],
+                        'toolNames': info['toolNames'][:8],
+                        'mcpMethod': mcp_method,
+                        'msgCount': info['msgCount'],
+                        'hasSystem': info['hasSystem'],
+                        'promptChars': info['promptChars'],
+                        'promptPreview': info['promptPreview'],
+                        'signature': info['signature'] or (f'MCP JSON-RPC {mcp_method}' if mcp_method else f'{method} {route}'),
+                        'headers': scrub_headers(row),
+                        'body': pretty_body,
+                    })
+
+    ranked_peers = sorted(
+        [(ph, ps) for ph, ps in peer_stats.items() if ps['ai'] > 0],
+        key=lambda x: (-x[1]['ai'], -x[1]['total'], x[0])
+    )
+    peer_label = {ph: f'Actor-{i + 1:02d}' for i, (ph, _) in enumerate(ranked_peers)}
+
+    # Keep ALL events with a request body (prompts, tool calls, MCP JSON-RPC, Open WebUI RCE, ComfyUI POSTs)
+    # plus a balanced sample of body-less discovery GETs so every day has rich, inspectable payloads.
+    with_body = [ev for ev in candidate_events if ev['body'] or ev['status'] == 413 or ev['vector'] in ('tool_hijack', 'mcp_probe', 'openwebui_rce', 'canary_fingerprint')]
+    without_body = [ev for ev in candidate_events if ev not in with_body]
+
+    def downsample(items, limit):
+        if len(items) <= limit:
+            return items
+        step = len(items) / limit
+        return [items[int(i * step)] for i in range(limit)]
+
+    selected_events = with_body + downsample(without_body, 220)
+    selected_events.sort(key=lambda e: e['ts'])
+
+    exported_events = []
+    for idx, ev in enumerate(selected_events, 1):
+        exported_events.append({
+            'id': f'EV-{idx:04d}',
+            'time': ev['time'],
+            'day': ev['day'],
+            'hour': ev['hour'],
+            'actor': peer_label.get(ev['ph'], 'Actor-Other'),
+            'port': ev['port'],
+            'persona': PERSONAS.get(ev['port'], {'name': f'Port {ev["port"]}'})['name'],
+            'method': ev['method'],
+            'route': ev['route'],
+            'rawPath': ev['rawPath'],
+            'vector': ev['vector'],
+            'status': ev['status'],
+            'bytes': ev['bytes'],
+            'model': ev['model'],
+            'toolNames': ev['toolNames'],
+            'mcpMethod': ev['mcpMethod'],
+            'msgCount': ev['msgCount'],
+            'hasSystem': ev['hasSystem'],
+            'promptChars': ev['promptChars'],
+            'promptPreview': ev['promptPreview'],
+            'signature': ev['signature'],
+            'headers': ev['headers'],
+            'body': ev['body'],
+        })
+
+    campaigns = []
+    for ph, ps in ranked_peers[:20]:
+        ai_vecs = [(v, c) for v, c in ps['vectors'].items() if VECTOR_META[v]['isAi']]
+        ai_vecs.sort(key=lambda x: (-VECTOR_META[x[0]]['tier'], -x[1]))
+        primary_vec = ai_vecs[0][0] if ai_vecs else 'ai_discovery'
+        campaigns.append({
+            'actor': peer_label[ph],
+            'aiRequests': ps['ai'],
+            'totalRequests': ps['total'],
+            'days': sorted(ps['days']),
+            'firstSeen': ps['firstSeen'],
+            'lastSeen': ps['lastSeen'],
+            'primaryVector': primary_vec,
+            'ports': [p for p, _ in ps['ports'].most_common(6) if p in PERSONAS],
+            'models': [m for m, _ in ps['models'].most_common(5)],
+            'tools': [t for t, _ in ps['tools'].most_common(8)],
+            'mcpMethods': [m for m, _ in ps['mcpMethods'].most_common(5)],
+            'maxBytes': ps['maxBytes'],
+            'topRoutes': [{'route': r, 'count': c} for r, c in ps['routes'].most_common(4)],
+            'topSignatures': [s for s, _ in ps['signatures'].most_common(3)],
+            'statuses': {str(k): v for k, v in sorted(ps['statuses'].items())},
+        })
+
+    daily_out = []
+    falco_total = egress_total = output_drop_total = metadata_total = 0
+    for day in sorted(daily_data):
+        d = daily_data[day]
+        hs = host_sec.get(day, {'until': '', 'distinctAddresses': len(d['peers']), 'falco': 0, 'outputDrop': 0, 'egressBlock': 0, 'metadataBlock': 0})
+        falco_total += hs['falco']
+        egress_total += hs['egressBlock']
+        output_drop_total += hs['outputDrop']
+        metadata_total += hs['metadataBlock']
+        daily_out.append({
+            'date': day,
+            'until': hs['until'],
+            'outside': d['outside'],
+            'ai': d['ai'],
+            'distinctAddresses': len(d['peers']),
+            'vectors': dict(d['vectors']),
+            'hourlyAll': d['hourlyAll'],
+            'hourlyAi': d['hourlyAi'],
+            'statuses': dict(d['statuses']),
+            'hostSecurity': {
+                'falco': hs['falco'],
+                'outputDrop': hs['outputDrop'],
+                'egressBlock': hs['egressBlock'],
+                'metadataBlock': hs['metadataBlock'],
+            },
+        })
+
+    personas_out = [
+        {
+            'port': port,
+            'name': meta['name'],
+            'role': meta['role'],
+            'order': meta['order'],
+            'total': port_stats[port]['total'],
+            'ai': port_stats[port]['ai'],
+            'vectors': dict(port_stats[port]['vectors']),
+            'statuses': dict(port_stats[port]['statuses']),
+        }
+        for port, meta in sorted(PERSONAS.items(), key=lambda x: x[1]['order'])
+    ]
+
+    vectors_out = [
+        {
+            'id': key,
+            'label': meta['label'],
+            'short': meta['short'],
+            'isAi': meta['isAi'],
+            'tier': meta['tier'],
+            'description': meta['description'],
+            'count': vector_counts[key],
+            'topPorts': [{'port': p, 'count': c} for p, c in vector_ports[key].most_common(4) if p in PERSONAS],
+            'topRoutes': [{'route': r, 'count': c} for r, c in vector_routes[key].most_common(4)],
+        }
+        for key, meta in VECTOR_META.items()
+    ]
+
+    matrix_out = [{'port': p, 'vector': v, 'count': c} for (p, v), c in sorted(matrix_counts.items()) if c > 0]
+    matrix_by_day_out = {
+        day: [{'port': p, 'vector': v, 'count': c} for (p, v), c in sorted(cnts.items()) if c > 0]
+        for day, cnts in sorted(matrix_by_day.items())
+    }
+
+    payload = {
+        'schemaVersion': 2,
+        'generatedAt': dt.datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
+        'window': {
+            'start': min_ts.isoformat().replace('+00:00', 'Z') if min_ts else '',
+            'end': max_ts.isoformat().replace('+00:00', 'Z') if max_ts else '',
+            'days': sorted(daily_data.keys()),
+        },
+        'totals': {
+            'outsideRequests': total_outside,
+            'aiRequests': total_ai,
+            'distinctActors': len(all_peers),
+            'distinctAiActors': len(ai_peers),
+            'toolHijackRequests': vector_counts['tool_hijack'],
+            'mcpRequests': vector_counts['mcp_probe'],
+            'openWebuiRceRequests': vector_counts['openwebui_rce'],
+            'comfyUiRequests': vector_counts['comfyui_probe'],
+            'canaryFingerprintRequests': vector_counts['canary_fingerprint'],
+            'capturedBytes': total_bytes,
+            'statuses': dict(status_buckets),
+            'hostSecurity': {
+                'falco': falco_total,
+                'outputDrop': output_drop_total,
+                'egressBlock': egress_total,
+                'metadataBlock': metadata_total,
+            },
+        },
+        'daily': daily_out,
+        'personas': personas_out,
+        'vectors': vectors_out,
+        'matrix': matrix_out,
+        'matrixByDay': matrix_by_day_out,
+        'models': [
+            {'name': m, 'count': c, 'isCanary': 'canary' in m.lower(), 'topPort': model_ports[m].most_common(1)[0][0]}
+            for m, c in model_counts.most_common(25)
+        ],
+        'tools': [{'name': t, 'count': c} for t, c in tool_counts.most_common(20)],
+        'mcpMethods': [{'method': m, 'count': c} for m, c in mcp_methods.most_common(10)],
+        'campaigns': campaigns,
+        'events': exported_events,
+    }
+
+    args.out.write_text(json.dumps(payload, separators=(',', ':'), ensure_ascii=False) + '\n')
+    print(f'Wrote {args.out} ({args.out.stat().st_size:,} bytes): '
+          f'{total_outside:,} outside, {total_ai:,} AI, {len(exported_events)} full-payload events ({len(with_body)} with bodies)')
+
+
+if __name__ == '__main__':
+    main()

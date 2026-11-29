@@ -1,473 +1,976 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { journeys } from './journeys'
+import { ThreatLandscape3D } from './ThreatLandscape3D'
+import {
+  VECTOR_COLORS,
+  type DayData,
+  type TelemetryDataset,
+  type TelemetryEvent,
+  type VectorId,
+} from './types'
 import styles from './findings.module.css'
 
-export type DayData = {
-  date: string
-  hasMap: boolean
-  until?: string
-  counts?: Record<string, number>
-  flows?: Array<[number, string, number, number]>
-}
-
-type ViewerProps = {
+type Props = {
   days: DayData[]
+  telemetry: TelemetryDataset
 }
 
-function count(n: number): string {
+type ActiveTab = 'ledger' | 'vectors' | 'campaigns' | 'archive'
+
+function fmt(n: number): string {
   return n.toLocaleString('en-US')
 }
 
-function formatDate(iso: string): string {
+function fmtShortDate(iso: string): string {
   const d = new Date(iso + 'T00:00:00Z')
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
-function clip(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n - 1) + '…' : s
+function statusClass(code: number): string {
+  if (code >= 200 && code < 300) return styles.s2
+  if (code >= 400 && code < 500) return styles.s4
+  if (code >= 500) return styles.s5
+  return ''
 }
 
-type FlowNode = {
-  id: string | number
-  label: string
-  count: number
-}
-
-type FlowLink = {
-  source: string | number
-  target: string
-  count: number
-}
-
-function buildFlowGraph(flows: Array<[number, string, number, number]>) {
-  const portCounts = new Map<number, number>()
-  const endpointCounts = new Map<string, number>()
-  const links: FlowLink[] = []
-
-  for (const [port, endpoint, _, requests] of flows) {
-    portCounts.set(port, (portCounts.get(port) || 0) + requests)
-    endpointCounts.set(endpoint, (endpointCounts.get(endpoint) || 0) + requests)
-    
-    const existing = links.find(l => l.source === port && l.target === endpoint)
-    if (existing) {
-      existing.count += requests
-    } else {
-      links.push({ source: port, target: endpoint, count: requests })
-    }
-  }
-
-  const sources: FlowNode[] = Array.from(portCounts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([port, cnt]) => ({ id: port, label: port ? String(port) : 'unknown', count: cnt }))
-
-  const targets: FlowNode[] = Array.from(endpointCounts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([endpoint, cnt]) => ({ id: endpoint, label: endpoint, count: cnt }))
-
-  return { sources, targets, links }
-}
-
-function FlowDiagram({ flows, onFilterPort, onFilterEndpoint }: {
-  flows: Array<[number, string, number, number]>
-  onFilterPort: (port: number) => void
-  onFilterEndpoint: (endpoint: string) => void
-}) {
-  if (!flows.length) {
-    return <p className={styles.empty}>No traffic recorded.</p>
-  }
-
-  const { sources, targets, links } = buildFlowGraph(flows)
-  
-  const rowH = 26
-  const padL = 190
-  const padR = 320
-  const width = Math.max(720, sources.length * 30 + targets.length * 40 + padL + padR)
-  const height = Math.max(sources.length, targets.length) * rowH + 6
-  const xl = padL
-  const xr = width - padR
-  
-  const y = (i: number) => i * rowH + rowH / 2 + 3
-  const sourceY = new Map(sources.map((s, i) => [s.id, y(i)]))
-  const targetY = new Map(targets.map((t, i) => [t.id, y(i)]))
-  const maxCount = Math.max(...links.map(l => l.count))
-
-  return (
-    <svg 
-      width={width} 
-      height={height} 
-      viewBox={`0 0 ${width} ${height}`}
-      role="group"
-      aria-label="Flow of requests from listener ports to endpoints"
-      style={{ display: 'block' }}
-    >
-      {links.map((link, i) => {
-        const ya = sourceY.get(link.source)
-        const yb = targetY.get(link.target)
-        if (ya === undefined || yb === undefined) return null
-        
-        const mid = (xl + xr) / 2
-        const strokeWidth = 1 + 11 * Math.sqrt(link.count / maxCount)
-        
-        return (
-          <g key={i}>
-            <path
-              d={`M${xl + 6},${ya} C${mid},${ya} ${mid},${yb} ${xr},${yb}`}
-              fill="none"
-              stroke="var(--request)"
-              strokeWidth={strokeWidth}
-              opacity={0.42}
-            >
-              <title>{link.source} to {link.target}: {count(link.count)} request{link.count !== 1 ? 's' : ''}</title>
-            </path>
-          </g>
-        )
-      })}
-      
-      {sources.map((node, i) => {
-        const yy = sourceY.get(node.id)
-        if (yy === undefined) return null
-        
-        return (
-          <g
-            key={`src-${node.id}`}
-            className={styles.node}
-            role="button"
-            tabIndex={0}
-            aria-label={`Show only port ${node.label}`}
-            onClick={() => onFilterPort(Number(node.id))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onFilterPort(Number(node.id))
-              }
-            }}
-          >
-            <rect x={0} y={yy - rowH / 2} width={xl + 6} height={rowH} fill="transparent" />
-            <rect x={xl} y={yy - 9} width={6} height={18} rx={2} fill="var(--muted)" />
-            <text x={xl - 10} y={yy + 4} textAnchor="end" fill="var(--fg)" fontSize="12" fontFamily="var(--mono)">
-              {clip(node.label, 20)}
-            </text>
-            <text x={8} y={yy + 4} fill="var(--muted)" fontSize="12" fontFamily="var(--mono)">
-              {count(node.count)}
-            </text>
-            <title>{node.label}: {count(node.count)} request{node.count !== 1 ? 's' : ''}</title>
-          </g>
-        )
-      })}
-      
-      {targets.map((node, i) => {
-        const yy = targetY.get(node.id)
-        if (yy === undefined) return null
-        
-        const maxChars = Math.floor((padR - 80) / 7.3)
-        
-        return (
-          <g
-            key={`tgt-${node.id}`}
-            className={styles.node}
-            role="button"
-            tabIndex={0}
-            aria-label={`Show only endpoint ${node.label}`}
-            onClick={() => onFilterEndpoint(String(node.id))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onFilterEndpoint(String(node.id))
-              }
-            }}
-          >
-            <rect x={xr} y={yy - rowH / 2} width={padR} height={rowH} fill="transparent" />
-            <rect x={xr} y={yy - 9} width={6} height={18} rx={2} fill="var(--muted)" />
-            <text x={xr + 14} y={yy + 4} fill="var(--fg)" fontSize="12" fontFamily="var(--mono)">
-              {clip(node.label, maxChars)}
-            </text>
-            <text x={width - 6} y={yy + 4} textAnchor="end" fill="var(--muted)" fontSize="12" fontFamily="var(--mono)">
-              {count(node.count)}
-            </text>
-            <title>{node.label}: {count(node.count)} request{node.count !== 1 ? 's' : ''}</title>
-          </g>
-        )
-      })}
-    </svg>
-  )
-}
-
-export function FindingsViewer({ days }: ViewerProps) {
-  const [selected, setSelected] = useState<string | null>(null)
-  const emptyFilter = { port: -1, endpoint: '' }
-  const [filter, setFilter] = useState(emptyFilter)
+export function FindingsViewer({ days, telemetry }: Props) {
+  const [selectedDay, setSelectedDay] = useState<string | null>(null)
+  const [activeVector, setActiveVector] = useState<VectorId | 'all'>('all')
+  const [activePort, setActivePort] = useState<number | null>(null)
+  const [selectedEvent, setSelectedEvent] = useState<TelemetryEvent | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [focusedActor, setFocusedActor] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<ActiveTab>('ledger')
+  const [onlyWithBody, setOnlyWithBody] = useState(true)
+  const [query, setQuery] = useState('')
+  const [copiedId, setCopiedId] = useState<string | null>(null)
 
   useEffect(() => {
     const sync = () => {
-      setSelected(new URLSearchParams(window.location.search).get('day'))
-      setFilter({ port: -1, endpoint: '' })
+      const d = new URLSearchParams(window.location.search).get('day')
+      setSelectedDay(d && telemetry.window.days.includes(d) ? d : null)
     }
     sync()
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [])
+  }, [telemetry.window.days])
 
-  const pick = (day: string | null) => {
+  const pickDay = (day: string | null) => {
     const url = new URL(window.location.href)
     if (day) url.searchParams.set('day', day)
     else url.searchParams.delete('day')
     if (url.href !== window.location.href) window.history.pushState(null, '', url)
-    setSelected(day)
-    setFilter(emptyFilter)
+    setSelectedDay(day)
+    setSelectedEvent(null)
+    setExpandedId(null)
   }
 
-  const pickFilterPort = (port: number) => {
-    setFilter({ port: filter.port === port ? -1 : port, endpoint: '' })
+  const clearFilters = () => {
+    setActiveVector('all')
+    setActivePort(null)
+    setFocusedActor(null)
+    setSelectedEvent(null)
+    setExpandedId(null)
+    setQuery('')
   }
 
-  const pickFilterEndpoint = (endpoint: string) => {
-    setFilter({ port: -1, endpoint: filter.endpoint === endpoint ? '' : endpoint })
+  const hasFilters = activeVector !== 'all' || activePort !== null || focusedActor !== null || query.trim() !== ''
+
+  // Active 3D cityscape matrix synced to selectedDay!
+  const activeMatrix = useMemo(() => {
+    if (selectedDay && telemetry.matrixByDay?.[selectedDay]) {
+      return telemetry.matrixByDay[selectedDay]
+    }
+    return telemetry.matrix
+  }, [selectedDay, telemetry.matrix, telemetry.matrixByDay])
+
+  // Filtered events (drives BOTH 3D scatter and Request Logs & Raw Payloads)
+  const filteredEvents = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return telemetry.events.filter(ev => {
+      if (selectedDay && ev.day !== selectedDay) return false
+      if (activeVector !== 'all' && ev.vector !== activeVector) return false
+      if (activePort !== null && ev.port !== activePort) return false
+      if (focusedActor && ev.actor !== focusedActor) return false
+      if (onlyWithBody && !ev.body && ev.status !== 413) return false
+      if (q) {
+        const hay = `${ev.actor} ${ev.persona} :${ev.port} ${ev.rawPath} ${ev.model} ${ev.toolNames.join(' ')} ${ev.mcpMethod} ${ev.promptPreview} ${ev.body} ${ev.signature}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [telemetry.events, selectedDay, activeVector, activePort, focusedActor, onlyWithBody, query])
+
+  // Per-day or all-day vector counts for the filter bar
+  const vectorCountsForSelection = useMemo(() => {
+    if (!selectedDay) {
+      return Object.fromEntries(telemetry.vectors.map(v => [v.id, v.count])) as Record<string, number>
+    }
+    const d = telemetry.daily.find(x => x.date === selectedDay)
+    return d?.vectors ?? {}
+  }, [selectedDay, telemetry.daily, telemetry.vectors])
+
+  const kpis = useMemo(() => {
+    if (!selectedDay) {
+      return {
+        outside: telemetry.totals.outsideRequests,
+        ai: telemetry.totals.aiRequests,
+        actors: telemetry.totals.distinctActors,
+        aiActors: telemetry.totals.distinctAiActors,
+        toolHijack: telemetry.totals.toolHijackRequests,
+        rceAndMcp: telemetry.totals.openWebuiRceRequests + telemetry.totals.mcpRequests,
+        fingerprint: telemetry.totals.canaryFingerprintRequests,
+        egressBlocks: telemetry.totals.hostSecurity.egressBlock,
+        falco: telemetry.totals.hostSecurity.falco,
+      }
+    }
+    const d = telemetry.daily.find(x => x.date === selectedDay)
+    return {
+      outside: d?.outside ?? 0,
+      ai: d?.ai ?? 0,
+      actors: d?.distinctAddresses ?? 0,
+      aiActors: null as number | null,
+      toolHijack: d?.vectors?.tool_hijack ?? 0,
+      rceAndMcp: (d?.vectors?.openwebui_rce ?? 0) + (d?.vectors?.mcp_probe ?? 0),
+      fingerprint: d?.vectors?.canary_fingerprint ?? 0,
+      egressBlocks: d?.hostSecurity?.egressBlock ?? 0,
+      falco: d?.hostSecurity?.falco ?? 0,
+    }
+  }, [selectedDay, telemetry])
+
+  const highlights = useMemo(() => {
+    const pool = selectedDay ? telemetry.events.filter(e => e.day === selectedDay) : telemetry.events
+    const findFirst = (pred: (e: TelemetryEvent) => boolean) => pool.find(pred) ?? telemetry.events.find(pred)
+    return [
+      {
+        label: 'TOOL-CALLING HIJACK',
+        desc: 'Claude/Gemini messages invoking inspect_file(README.md)',
+        event: findFirst(e => e.toolNames.includes('inspect_file')),
+      },
+      {
+        label: 'AUTONOMOUS AGENT TOOLCHAIN',
+        desc: 'Full coding/red-team agent tools (Bash, Read, Write, Skill)',
+        event: findFirst(e => e.toolNames.some(t => ['Bash', 'Read', 'execute_command'].includes(t))),
+      },
+      {
+        label: 'MCP PROTOCOL HANDSHAKE',
+        desc: 'JSON-RPC tools/call & tools/list probes on /mcp',
+        event: findFirst(e => e.vector === 'mcp_probe' && e.mcpMethod !== ''),
+      },
+      {
+        label: 'OPEN WEBUI TOOL RCE',
+        desc: 'Automated signup → /api/v1/tools/create payload',
+        event: findFirst(e => e.vector === 'openwebui_rce' && e.body !== ''),
+      },
+      {
+        label: 'ANTI-HONEYPOT CANARY',
+        desc: 'Probing nonexistent-canary-998877 & arithmetic traps',
+        event: findFirst(e => e.model.includes('canary') || e.vector === 'canary_fingerprint'),
+      },
+    ].filter(h => h.event)
+  }, [selectedDay, telemetry.events])
+
+  const filteredCampaigns = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return telemetry.campaigns.filter(c => {
+      if (selectedDay && !c.days.includes(selectedDay)) return false
+      if (activeVector !== 'all' && c.primaryVector !== activeVector) return false
+      if (activePort !== null && !c.ports.includes(activePort)) return false
+      if (q) {
+        const hay = `${c.actor} ${c.models.join(' ')} ${c.tools.join(' ')} ${c.mcpMethods.join(' ')} ${c.topSignatures.join(' ')}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [telemetry.campaigns, selectedDay, activeVector, activePort, query])
+
+  const aiVectors = useMemo(() => telemetry.vectors.filter(v => v.isAi), [telemetry.vectors])
+  const maxDailyOutside = Math.max(1, ...telemetry.daily.map(d => d.outside))
+
+  const copyPayload = async (ev: TelemetryEvent) => {
+    const text = [
+      `${ev.method} ${ev.rawPath} HTTP/1.1`,
+      ...Object.entries(ev.headers).map(([k, v]) => `${k}: ${v}`),
+      '',
+      ev.body || '(empty body)',
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(ev.id)
+      setTimeout(() => setCopiedId(null), 1500)
+    } catch {
+      // ignore clipboard denial
+    }
   }
 
-
-  if (!days.length) {
-    return (
-      <div className={styles.container}>
-        <header className={styles.bar}>
-          <h1>AttackBox findings archive</h1>
-        </header>
-        <main className={styles.main}>
-          <p className={styles.notice}>No findings data available yet. Daily snapshots will appear here once generated.</p>
-        </main>
-      </div>
-    )
+  const downloadFilteredJsonl = () => {
+    const lines = filteredEvents.map(ev => JSON.stringify(ev)).join('\n') + '\n'
+    const blob = new Blob([lines], { type: 'application/x-ndjson' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `attackbox-logs-${selectedDay ?? 'all-days'}${activePort ? `-port${activePort}` : ''}${activeVector !== 'all' ? `-${activeVector}` : ''}.jsonl`
+    a.click()
+    URL.revokeObjectURL(url)
   }
-
-  const day = days.find(d => d.date === selected)
-  const mapped = (day ? [day] : days).filter(d => d.hasMap)
-  const flows = mapped.flatMap(d => d.flows ?? []).filter(([port, endpoint]) =>
-    (filter.port < 0 || port === filter.port) && (!filter.endpoint || endpoint === filter.endpoint))
-  const reportUrl = day && `https://github.com/caretak3r/attack-box/blob/main/findings/${day.date}/README.md`
-  if (selected && !day) return <main className={styles.container}><h1>Report not found</h1><button onClick={() => pick(null)}>All days</button></main>
-
-  const portCounts = new Map<number, number>()
-  const endpointCounts = new Map<string, number>()
-  const statusCounts = new Map<number, number>()
-
-  for (const [port, endpoint, status, requests] of flows) {
-    portCounts.set(port, (portCounts.get(port) || 0) + requests)
-    endpointCounts.set(endpoint, (endpointCounts.get(endpoint) || 0) + requests)
-    statusCounts.set(status, (statusCounts.get(status) || 0) + requests)
-  }
-
-  const ports = Array.from(portCounts.entries()).sort((a, b) => b[1] - a[1])
-  const endpoints = Array.from(endpointCounts.entries()).sort((a, b) => b[1] - a[1])
-  const statuses = Array.from(statusCounts.entries()).sort((a, b) => a[0] - b[0])
-
-  const totalRequests = flows.reduce((sum, row) => sum + row[3], 0)
-
-  const isPartial = day && day.hasMap && day.until 
-    ? day.until.startsWith(day.date)
-    : false
 
   return (
     <div className={styles.container}>
-      <header className={styles.bar}>
-        <h1>AttackBox findings archive</h1>
-        <div className={styles.controls}>
-          <div className={styles.segment} role="group" aria-label="Day selection">
-            <button 
-              aria-pressed={selected === null}
-              onClick={() => pick(null)}
-            >
-              All days
+      <div className={styles.inner}>
+        {/* Header */}
+        <header className={styles.header}>
+          <div>
+            <p className={styles.eyebrow}>
+              ATTACKBOX HONEYPOT ARCHIVE · {telemetry.window.days[0]} → {telemetry.window.days[telemetry.window.days.length - 1]} UTC
+            </p>
+            <h1 className={styles.title}>AI Threat Findings &amp; 3D Explorer</h1>
+            <p className={styles.subtitle}>
+              Real traffic captured across ten public AI API decoys. Pick a day or click any building in the 3D
+              cityscape to filter the actual HTTP requests, headers, and JSON payloads below.
+            </p>
+          </div>
+
+          <div className={styles.segment} role="group" aria-label="UTC Day filter">
+            <button type="button" aria-pressed={selectedDay === null} onClick={() => pickDay(null)}>
+              All Days ({telemetry.window.days.length})
             </button>
-            {days.map(d => (
-              <button 
-                key={d.date}
-                aria-pressed={selected === d.date}
-                onClick={() => pick(d.date)}
-              >
-                {formatDate(d.date)}
+            {telemetry.window.days.map(d => (
+              <button key={d} type="button" aria-pressed={selectedDay === d} onClick={() => pickDay(d)}>
+                {fmtShortDate(d)}
               </button>
             ))}
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className={styles.main}>
-        <section className={styles.scope} aria-labelledby="peer-journeys">
-          <h2 id="peer-journeys">Peer journeys · request by request</h2>
-          <p>Each report follows one TCP peer. The date and port filters do not hide these reports.</p>
-          <ul>
-            {journeys.map(report => <li key={report.slug}>
-              <Link className={styles.link} href={`/findings/${report.slug}/`}>{report.title}</Link>
-              <p>{report.summary}</p>
-            </li>)}
-          </ul>
-        </section>
-        {day && (
-          <section className={styles.scope} aria-label="Selected day">
-            <div>
-              <div className={styles.subject}>{day.date}</div>
-              <div className={styles.facts}>
-                {!day.hasMap ? (
-                  <p style={{ margin: 0 }}>
-                    No preserved public traffic map · <a href={reportUrl} className={styles.link}>View report</a>
-                  </p>
-                ) : (
-                  <p style={{ margin: 0 }}>
-                    {isPartial && <><span className={styles.partial}>Partial day</span> · </>}
-                    Through {day.until?.replace('T', ' ').replace('Z', '')} UTC · <a href={reportUrl} className={styles.link}>Full report</a>
-                  </p>
-                )}
-              </div>
+        {/* KPI Ledger Strip */}
+        <section className={styles.kpiGrid} aria-label="Key telemetry totals">
+          <div className={styles.kpiCell}>
+            <div className={styles.kpiLabel}>Outside Requests</div>
+            <div className={styles.kpiValue}>{fmt(kpis.outside)}</div>
+            <div className={styles.kpiSub}>{fmt(kpis.actors)} distinct peers</div>
+          </div>
+          <div className={styles.kpiCell}>
+            <div className={styles.kpiLabel}>AI-Targeted</div>
+            <div className={`${styles.kpiValue} ${styles.kpiAccent}`}>{fmt(kpis.ai)}</div>
+            <div className={styles.kpiSub}>
+              {kpis.aiActors !== null
+                ? `${fmt(kpis.aiActors)} AI-probing actors`
+                : `${Math.round((kpis.ai / Math.max(1, kpis.outside)) * 100)}% of ${selectedDay}`}
             </div>
-          </section>
-        )}
+          </div>
+          <div className={styles.kpiCell}>
+            <div className={styles.kpiLabel}>Tool-Call Hijack</div>
+            <div className={styles.kpiValue}>{fmt(kpis.toolHijack)}</div>
+            <div className={styles.kpiSub}>inspect_file, Bash, exec</div>
+          </div>
+          <div className={styles.kpiCell}>
+            <div className={styles.kpiLabel}>WebUI RCE + MCP</div>
+            <div className={styles.kpiValue}>{fmt(kpis.rceAndMcp)}</div>
+            <div className={styles.kpiSub}>tools/create + JSON-RPC</div>
+          </div>
+          <div className={styles.kpiCell}>
+            <div className={styles.kpiLabel}>Canary &amp; Probes</div>
+            <div className={styles.kpiValue}>{fmt(kpis.fingerprint)}</div>
+            <div className={styles.kpiSub}>anti-honeypot &amp; math traps</div>
+          </div>
+          <div className={styles.kpiCell}>
+            <div className={styles.kpiLabel}>Egress Blocks</div>
+            <div className={styles.kpiValue}>{fmt(kpis.egressBlocks)}</div>
+            <div className={styles.kpiSub}>{fmt(kpis.falco)} Falco · 0 execs</div>
+          </div>
+        </section>
 
-        {!day && <p className={styles.hint}>{days.length} reports · {mapped.length} public maps · includes partial days. Written reports without a map do not contribute to totals.</p>}
-        {(filter.port >= 0 || filter.endpoint) && <p className={styles.hint}>Showing {filter.endpoint || `port ${filter.port || 'unknown'}`} · <button className={styles.link} onClick={() => setFilter(emptyFilter)}>Clear filter</button></p>}
-        {(!day || day.hasMap) && (
-          <section className={styles.overview} aria-label="Volume">
-            <dl className={styles.totals}>
-              <div>
-                <dd>{count(totalRequests)}</dd>
-                <dt>Outside requests in selection</dt>
-              </div>
-              {day && day.hasMap && filter.port < 0 && !filter.endpoint && (
+        {/* Cross-Filter Strip */}
+        <div className={styles.filterBar} role="region" aria-label="Attack vector filters">
+          <span className={styles.filterLabel}>Vector:</span>
+          <button
+            type="button"
+            className={styles.pill}
+            aria-pressed={activeVector === 'all'}
+            onClick={() => setActiveVector('all')}
+          >
+            All AI ({fmt(kpis.ai)})
+          </button>
+          {aiVectors.map(v => (
+            <button
+              key={v.id}
+              type="button"
+              className={styles.pill}
+              aria-pressed={activeVector === v.id}
+              onClick={() => setActiveVector(activeVector === v.id ? 'all' : v.id)}
+            >
+              <span className={styles.swatch} style={{ background: VECTOR_COLORS[v.id].light }} />
+              {v.short} ({fmt(vectorCountsForSelection[v.id] ?? 0)})
+            </button>
+          ))}
+          {activePort !== null && (
+            <span className={styles.chip} style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>
+              Port :{activePort}
+            </span>
+          )}
+          {focusedActor && (
+            <span className={styles.chip} style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>
+              {focusedActor}
+            </span>
+          )}
+          {hasFilters && (
+            <button type="button" className={styles.clearBtn} onClick={clearFilters}>
+              Reset Filters
+            </button>
+          )}
+        </div>
+
+        {/* Hero 3D Cityscape + Live Payload Inspector */}
+        <section className={styles.heroGrid} aria-label="Interactive 3D threat explorer">
+          <ThreatLandscape3D
+            events={filteredEvents}
+            personas={telemetry.personas}
+            vectors={telemetry.vectors}
+            matrix={activeMatrix}
+            days={telemetry.window.days}
+            selectedDay={selectedDay}
+            selectedEventId={selectedEvent?.id ?? null}
+            selectedActor={focusedActor}
+            activeVector={activeVector}
+            activePort={activePort}
+            onSelectEvent={ev => {
+              setSelectedEvent(ev)
+              if (ev) setExpandedId(ev.id)
+            }}
+            onSelectPortVector={(port, vec) => {
+              const nextPort = activePort === port && activeVector === vec ? null : port
+              const nextVec = activePort === port && activeVector === vec ? 'all' : vec
+              setActivePort(nextPort)
+              setActiveVector(nextVec)
+              setActiveTab('ledger')
+              const match = telemetry.events.find(
+                e =>
+                  (!selectedDay || e.day === selectedDay) &&
+                  (nextPort === null || e.port === nextPort) &&
+                  (nextVec === 'all' || e.vector === nextVec),
+              )
+              if (match) {
+                setSelectedEvent(match)
+                setExpandedId(match.id)
+              }
+            }}
+          />
+
+          <aside className={styles.inspector} aria-label="Raw request payload inspector">
+            <div className={styles.inspectorHead}>
+              <h2 className={styles.inspectorTitle}>
+                {selectedEvent ? `Payload · ${selectedEvent.id}` : 'Featured Captured Payloads'}
+              </h2>
+              {selectedEvent && (
+                <button
+                  type="button"
+                  className={styles.linkBtn}
+                  onClick={() => {
+                    setSelectedEvent(null)
+                    setFocusedActor(null)
+                  }}
+                >
+                  Close
+                </button>
+              )}
+            </div>
+
+            <div className={styles.inspectorBody}>
+              {selectedEvent ? (
                 <>
-                  <div>
-                    <dd>{count(day.counts?.['Distinct outside addresses'] || 0)}</dd>
-                    <dt>Addresses</dt>
+                  <div className={styles.sigBox}>
+                    <strong>{VECTOR_COLORS[selectedEvent.vector].short.toUpperCase()}</strong>
+                    <div style={{ marginTop: 3 }}>
+                      {selectedEvent.method} {selectedEvent.rawPath} →{' '}
+                      <span className={statusClass(selectedEvent.status)}>{selectedEvent.status}</span>
+                    </div>
                   </div>
-                  <div>
-                    <dd>{count(day.counts?.['HTTP 2xx'] || 0)}</dd>
-                    <dt>2xx</dt>
+
+                  <dl className={styles.kvList}>
+                    <dt>Timestamp</dt>
+                    <dd>{selectedEvent.time.replace('T', ' ').replace('Z', ' UTC')}</dd>
+                    <dt>Actor</dt>
+                    <dd>
+                      {selectedEvent.actor}{' '}
+                      <button
+                        type="button"
+                        className={styles.linkBtn}
+                        onClick={() =>
+                          setFocusedActor(focusedActor === selectedEvent.actor ? null : selectedEvent.actor)
+                        }
+                      >
+                        {focusedActor === selectedEvent.actor ? '[clear]' : '[filter actor]'}
+                      </button>
+                    </dd>
+                    <dt>Decoy</dt>
+                    <dd>
+                      :{selectedEvent.port} · {selectedEvent.persona}
+                    </dd>
+                    {selectedEvent.model && (
+                      <>
+                        <dt>Model</dt>
+                        <dd>{selectedEvent.model}</dd>
+                      </>
+                    )}
+                    {selectedEvent.toolNames.length > 0 && (
+                      <>
+                        <dt>Tools</dt>
+                        <dd style={{ color: 'var(--bad)' }}>{selectedEvent.toolNames.join(', ')}</dd>
+                      </>
+                    )}
+                    {selectedEvent.mcpMethod && (
+                      <>
+                        <dt>MCP RPC</dt>
+                        <dd>{selectedEvent.mcpMethod}</dd>
+                      </>
+                    )}
+                    <dt>Size</dt>
+                    <dd>{fmt(selectedEvent.bytes)} bytes</dd>
+                  </dl>
+
+                  <div className={styles.payloadLabel}>
+                    <span>Raw HTTP Headers &amp; JSON Body (IP/Auth Scrubbed)</span>
+                    <button type="button" className={styles.linkBtn} onClick={() => copyPayload(selectedEvent)}>
+                      {copiedId === selectedEvent.id ? 'Copied' : 'Copy'}
+                    </button>
                   </div>
-                  <div>
-                    <dd>{count(day.counts?.['HTTP 4xx'] || 0)}</dd>
-                    <dt>4xx</dt>
-                  </div>
-                  <div>
-                    <dd>{count(day.counts?.['HTTP 5xx'] || 0)}</dd>
-                    <dt>5xx</dt>
-                  </div>
+                  <pre className={styles.payloadPre}>
+                    {[
+                      `${selectedEvent.method} ${selectedEvent.rawPath} HTTP/1.1`,
+                      ...Object.entries(selectedEvent.headers).map(([k, v]) => `${k}: ${v}`),
+                      '',
+                      selectedEvent.body ||
+                        (selectedEvent.status === 413
+                          ? '(Body rejected at 64 KiB gateway limit — not retained)'
+                          : '(No request body)'),
+                    ].join('\n')}
+                  </pre>
+                </>
+              ) : (
+                <>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>
+                    Click any 3D building or any row in the Request Logs below to inspect the full HTTP headers and JSON
+                    payload — or jump to a captured attack:
+                  </p>
+                  {highlights.map(h => (
+                    <button
+                      key={h.label}
+                      type="button"
+                      className={styles.highlightBtn}
+                      onClick={() => {
+                        if (!h.event) return
+                        setSelectedEvent(h.event)
+                        setExpandedId(h.event.id)
+                        setActiveTab('ledger')
+                      }}
+                    >
+                      <div className={styles.highlightTop}>
+                        <span>{h.label}</span>
+                        <span>→</span>
+                      </div>
+                      <div className={styles.highlightText}>{h.desc}</div>
+                    </button>
+                  ))}
                 </>
               )}
-            </dl>
-          </section>
-        )}
-
-        {day && !day.hasMap ? (
-          <section>
-            <h2>Traffic patterns</h2>
-            <div className={styles.flow}>
-              <p className={styles.empty}>This day has a findings report but no preserved public traffic map.</p>
             </div>
-          </section>
-        ) : (
-          <>
-            <section>
-              <h2>Traffic patterns</h2>
-              <p className={styles.hint}>Line width shows request count. Click port or endpoint to filter.</p>
-              <div className={styles.flow}>
-                <FlowDiagram 
-                  flows={flows} 
-                  onFilterPort={pickFilterPort}
-                  onFilterEndpoint={pickFilterEndpoint}
+          </aside>
+        </section>
+
+        {/* Consolidated Workspace Tabs */}
+        <div className={styles.tabs} role="tablist" aria-label="Findings views">
+          <button
+            type="button"
+            role="tab"
+            className={styles.tabBtn}
+            aria-selected={activeTab === 'ledger'}
+            onClick={() => setActiveTab('ledger')}
+          >
+            Request Logs &amp; Raw Payloads ({fmt(filteredEvents.length)})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={styles.tabBtn}
+            aria-selected={activeTab === 'vectors'}
+            onClick={() => setActiveTab('vectors')}
+          >
+            Attack Taxonomy &amp; Models
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={styles.tabBtn}
+            aria-selected={activeTab === 'campaigns'}
+            onClick={() => setActiveTab('campaigns')}
+          >
+            Top 20 AI Actors ({filteredCampaigns.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={styles.tabBtn}
+            aria-selected={activeTab === 'archive'}
+            onClick={() => setActiveTab('archive')}
+          >
+            Peer Journeys &amp; Daily Archive
+          </button>
+        </div>
+
+        {/* TAB 1 (DEFAULT): Filterable Request Logs & Raw Payloads */}
+        {activeTab === 'ledger' && (
+          <div className={styles.tabPanel}>
+            <div className={styles.searchRow}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="search"
+                  className={styles.searchInput}
+                  placeholder="Search inside prompts, JSON bodies, tools, models, paths…"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  aria-label="Search captured request logs and payloads"
                 />
+                <select
+                  className={styles.selectInput}
+                  value={activePort ?? ''}
+                  onChange={e => setActivePort(e.target.value ? Number(e.target.value) : null)}
+                  aria-label="Filter by port"
+                >
+                  <option value="">All Ports</option>
+                  {telemetry.personas.map(p => (
+                    <option key={p.port} value={p.port}>
+                      :{p.port} {p.name}
+                    </option>
+                  ))}
+                </select>
+                <label className={styles.toggleLabel}>
+                  <input
+                    type="checkbox"
+                    checked={onlyWithBody}
+                    onChange={e => setOnlyWithBody(e.target.checked)}
+                  />
+                  Only requests with JSON payload ({fmt(telemetry.events.filter(e => e.body || e.status === 413).length)})
+                </label>
               </div>
-            </section>
-
-            <section>
-              <h2>Listener ports</h2>
-              <div className={styles.scroll}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Port</th>
-                      <th className={styles.num}>Requests</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ports.map(([port, requests]) => (
-                      <tr key={port} className={filter.port === port ? styles.selected : ''}>
-                        <td>
-                          <button className={styles.link} onClick={() => pickFilterPort(port)}>
-                            {port || 'unknown'}
-                          </button>
-                        </td>
-                        <td className={styles.num}>{count(requests)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <div className={styles.split}>
-              <section>
-                <h2>Endpoints</h2>
-                <div className={styles.scroll}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Endpoint</th>
-                        <th className={styles.num}>Requests</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {endpoints.map(([endpoint, requests]) => (
-                        <tr key={endpoint} className={filter.endpoint === endpoint ? styles.selected : ''}>
-                          <td className={styles.wide}>
-                            <button className={styles.link} onClick={() => pickFilterEndpoint(endpoint)}>
-                              {endpoint}
-                            </button>
-                          </td>
-                          <td className={styles.num}>{count(requests)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section>
-                <h2>Status codes</h2>
-                <div className={styles.scroll}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Status</th>
-                        <th className={styles.num}>Requests</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {statuses.map(([status, requests]) => {
-                        const code = status || 0
-                        const cls = code >= 200 && code < 300 ? styles.s2 : code >= 400 && code < 500 ? styles.s4 : code >= 500 ? styles.s5 : ''
-                        return (
-                          <tr key={status}>
-                            <td className={cls}>{code || 'unknown'}</td>
-                            <td className={styles.num}>{count(requests)}</td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+              <button type="button" className={styles.ctrlBtn} onClick={downloadFilteredJsonl}>
+                Download Filtered .jsonl ({fmt(filteredEvents.length)}) ↓
+              </button>
             </div>
-            <section>
-              <h2>Host security logs</h2>
-              <p className={styles.hint}>Totals for the selected dates. These events are not linked to individual HTTP requests.</p>
-              <div className={styles.scroll}><table><thead><tr><th>Signal</th><th className={styles.num}>Records</th></tr></thead><tbody>
-                {['Retained Falco events', 'OUTPUT-DROP:', 'CONTAINER-EGRESS-BLOCK:', 'METADATA-BLOCK:', 'METADATA-BLOCK-OUT:'].map(k =>
-                  <tr key={k}><td>{k}</td><td className={styles.num}>{count(mapped.reduce((sum, d) => sum + (d.counts?.[k] ?? 0), 0))}</td></tr>)}
-              </tbody></table></div>
-            </section>
-          </>
+
+            <div className={styles.tableWrap}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>UTC Time</th>
+                    <th>Actor</th>
+                    <th>Port / Persona</th>
+                    <th>Vector</th>
+                    <th>Method &amp; Path</th>
+                    <th className={styles.num}>Status</th>
+                    <th>Prompt / Payload Preview (click row to expand full JSON)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEvents.slice(0, 250).map(ev => {
+                    const isOpen = expandedId === ev.id
+                    return (
+                      <Fragment key={ev.id}>
+                        <tr
+                          className={selectedEvent?.id === ev.id ? styles.rowSelected : ''}
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            setSelectedEvent(ev)
+                            setExpandedId(isOpen ? null : ev.id)
+                          }}
+                        >
+                          <td className={styles.mono} style={{ whiteSpace: 'nowrap' }}>
+                            {isOpen ? '▼ ' : '▶ '}
+                            {ev.time.slice(5, 19).replace('T', ' ')}
+                          </td>
+                          <td className={styles.mono}>{ev.actor}</td>
+                          <td className={styles.mono} style={{ whiteSpace: 'nowrap' }}>
+                            :{ev.port} {ev.persona}
+                          </td>
+                          <td className={styles.mono}>{VECTOR_COLORS[ev.vector].short}</td>
+                          <td className={styles.mono} style={{ maxWidth: 220, overflowWrap: 'anywhere' }}>
+                            {ev.method} {ev.rawPath}
+                          </td>
+                          <td className={`${styles.num} ${statusClass(ev.status)}`}>{ev.status}</td>
+                          <td style={{ maxWidth: 360, fontSize: 12 }}>
+                            {ev.toolNames.length > 0 && (
+                              <span className={styles.mono} style={{ color: 'var(--bad)', marginRight: 6 }}>
+                                [{ev.toolNames.slice(0, 3).join(', ')}]
+                              </span>
+                            )}
+                            {ev.mcpMethod && (
+                              <span className={styles.mono} style={{ color: 'var(--accent)', marginRight: 6 }}>
+                                MCP:{ev.mcpMethod}
+                              </span>
+                            )}
+                            {ev.model && (
+                              <span className={styles.mono} style={{ fontWeight: 700, marginRight: 6 }}>
+                                {ev.model}
+                              </span>
+                            )}
+                            <span style={{ color: 'var(--muted)' }}>
+                              {ev.promptPreview
+                                ? ev.promptPreview.slice(0, 110) + (ev.promptPreview.length > 110 ? '…' : '')
+                                : ev.signature}
+                            </span>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className={styles.inlinePayloadRow}>
+                            <td colSpan={7}>
+                              <div className={styles.payloadLabel}>
+                                <span>
+                                  {ev.id} · {ev.actor} · {ev.time} · {fmt(ev.bytes)} bytes
+                                </span>
+                                <button
+                                  type="button"
+                                  className={styles.linkBtn}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    copyPayload(ev)
+                                  }}
+                                >
+                                  {copiedId === ev.id ? 'Copied' : 'Copy HTTP + JSON'}
+                                </button>
+                              </div>
+                              <pre className={styles.payloadPre}>
+                                {[
+                                  `${ev.method} ${ev.rawPath} HTTP/1.1`,
+                                  ...Object.entries(ev.headers).map(([k, v]) => `${k}: ${v}`),
+                                  '',
+                                  ev.body ||
+                                    (ev.status === 413
+                                      ? '(Body rejected at 64 KiB gateway limit — not retained)'
+                                      : '(No request body)'),
+                                ].join('\n')}
+                              </pre>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                  {filteredEvents.length === 0 && (
+                    <tr>
+                      <td colSpan={7} style={{ padding: 20, textAlign: 'center', color: 'var(--muted)' }}>
+                        No captured events match the current Day / Port / Vector / Search filter.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
-      </main>
+
+        {/* TAB 2: Attack Taxonomy, Velocity, Models & Tools */}
+        {activeTab === 'vectors' && (
+          <div className={styles.tabPanel}>
+            <div className={styles.vectorGrid}>
+              {telemetry.vectors.map(v => (
+                <div key={v.id} className={styles.vectorCard}>
+                  <div className={styles.vectorCardHead}>
+                    <span className={styles.vectorName}>
+                      <span className={styles.swatch} style={{ background: VECTOR_COLORS[v.id].light }} />
+                      {v.label}
+                    </span>
+                    <span className={styles.vectorCount}>{fmt(vectorCountsForSelection[v.id] ?? 0)}</span>
+                  </div>
+                  <p className={styles.vectorDesc}>{v.description}</p>
+                  <div className={styles.chipRow}>
+                    {v.topRoutes.slice(0, 3).map(r => (
+                      <span key={r.route} className={styles.chip}>
+                        {r.route} ({fmt(r.count)})
+                      </span>
+                    ))}
+                    {v.isAi && (
+                      <button
+                        type="button"
+                        className={styles.linkBtn}
+                        onClick={() => {
+                          setActiveVector(v.id)
+                          setActiveTab('ledger')
+                        }}
+                      >
+                        Inspect Payloads →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className={styles.splitTwo}>
+              <div className={styles.panel}>
+                <div className={styles.panelHead}>
+                  <h3 className={styles.panelTitle}>Daily Attack Velocity (UTC)</h3>
+                  <span className={styles.mono} style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    Burnt Sienna = AI · Shaded = All Outside
+                  </span>
+                </div>
+                {telemetry.daily.map(d => (
+                  <div key={d.date} className={styles.barRow}>
+                    <button type="button" className={styles.linkBtn} onClick={() => pickDay(d.date)}>
+                      {fmtShortDate(d.date)}
+                    </button>
+                    <div className={styles.barTrack}>
+                      <div
+                        className={styles.barFillAll}
+                        style={{ width: `${(d.outside / maxDailyOutside) * 100}%` }}
+                      />
+                      <div
+                        className={styles.barFillAi}
+                        style={{ width: `${(d.ai / maxDailyOutside) * 100}%` }}
+                      />
+                    </div>
+                    <span className={styles.num}>
+                      {fmt(d.ai)} / {fmt(d.outside)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className={styles.panel}>
+                <div className={styles.panelHead}>
+                  <h3 className={styles.panelTitle}>Requested LLM Tools &amp; MCP RPCs</h3>
+                  <span className={styles.mono} style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    0 Executed
+                  </span>
+                </div>
+                <div className={styles.chipRow}>
+                  {telemetry.tools.map(t => (
+                    <button
+                      key={t.name}
+                      type="button"
+                      className={styles.chip}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        setQuery(t.name)
+                        setActiveTab('ledger')
+                      }}
+                    >
+                      {t.name} ×{fmt(t.count)}
+                    </button>
+                  ))}
+                </div>
+                <h4
+                  className={styles.panelTitle}
+                  style={{ marginTop: 14, marginBottom: 6, fontSize: 11, color: 'var(--muted)' }}
+                >
+                  MCP JSON-RPC Methods
+                </h4>
+                <div className={styles.chipRow}>
+                  {telemetry.mcpMethods.map(m => (
+                    <button
+                      key={m.method}
+                      type="button"
+                      className={styles.chip}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        setQuery(m.method)
+                        setActiveTab('ledger')
+                      }}
+                    >
+                      {m.method} ×{fmt(m.count)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.panel} style={{ marginTop: 16 }}>
+              <div className={styles.panelHead}>
+                <h3 className={styles.panelTitle}>Top 25 Targeted Model Identifiers</h3>
+                <span className={styles.mono} style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  Click any model to filter its request payloads · Red = canary model
+                </span>
+              </div>
+              <div className={styles.chipRow}>
+                {telemetry.models.map(m => (
+                  <button
+                    key={m.name}
+                    type="button"
+                    className={`${styles.chip} ${m.isCanary ? styles.chipCanary : ''}`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      setQuery(m.name)
+                      setActiveTab('ledger')
+                    }}
+                  >
+                    {m.name} ({fmt(m.count)})
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: Top 20 Anonymized AI Actors */}
+        {activeTab === 'campaigns' && (
+          <div className={styles.tabPanel}>
+            <div className={styles.tableWrap}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Actor</th>
+                    <th>Primary Vector</th>
+                    <th className={styles.num}>AI Reqs</th>
+                    <th>Ports</th>
+                    <th>Models / Tools Probed</th>
+                    <th>Observed Behavior</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredCampaigns.map(c => (
+                    <tr key={c.actor} className={focusedActor === c.actor ? styles.rowSelected : ''}>
+                      <td className={styles.mono}>
+                        <strong>{c.actor}</strong>
+                        <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{c.days.map(fmtShortDate).join(', ')}</div>
+                      </td>
+                      <td className={styles.mono}>{VECTOR_COLORS[c.primaryVector].short}</td>
+                      <td className={styles.num}>{fmt(c.aiRequests)}</td>
+                      <td className={styles.mono}>{c.ports.map(p => `:${p}`).join(' ')}</td>
+                      <td className={styles.mono} style={{ maxWidth: 260 }}>
+                        {c.tools.length > 0 && (
+                          <div style={{ color: 'var(--bad)' }}>Tools: {c.tools.slice(0, 4).join(', ')}</div>
+                        )}
+                        {c.mcpMethods.length > 0 && (
+                          <div style={{ color: 'var(--accent)' }}>MCP: {c.mcpMethods.join(', ')}</div>
+                        )}
+                        {c.models.length > 0 && (
+                          <div style={{ color: 'var(--muted)' }}>{c.models.slice(0, 3).join(', ')}</div>
+                        )}
+                      </td>
+                      <td style={{ maxWidth: 280, fontSize: 12, color: 'var(--muted)' }}>
+                        {c.topSignatures[0] || c.topRoutes.map(r => r.route).join(', ')}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={styles.linkBtn}
+                          onClick={() => {
+                            setFocusedActor(focusedActor === c.actor ? null : c.actor)
+                            setActiveTab('ledger')
+                          }}
+                        >
+                          {focusedActor === c.actor ? 'Clear' : 'View Logs →'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: Deep-Dive Peer Journeys, Daily Archive & Host Containment */}
+        {activeTab === 'archive' && (
+          <div className={styles.tabPanel}>
+            <div className={styles.journeyGrid}>
+              {journeys.map(j => (
+                <div key={j.slug} className={styles.journeyCard}>
+                  <h3>
+                    <Link href={`/findings/${j.slug}/`} className={styles.linkBtn}>
+                      {j.title} →
+                    </Link>
+                  </h3>
+                  <p>{j.summary}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className={styles.splitTwo}>
+              <div className={styles.panel}>
+                <div className={styles.panelHead}>
+                  <h3 className={styles.panelTitle}>Preserved Daily GitHub Reports</h3>
+                </div>
+                <div className={styles.tableWrap} style={{ maxHeight: 300 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>UTC Date</th>
+                        <th className={styles.num}>Outside</th>
+                        <th className={styles.num}>AI</th>
+                        <th>Archive</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {days
+                        .slice()
+                        .reverse()
+                        .map(d => {
+                          const td = telemetry.daily.find(x => x.date === d.date)
+                          const ghUrl = `https://github.com/caretak3r/attack-box/blob/main/findings/${d.date}/README.md`
+                          return (
+                            <tr key={d.date}>
+                              <td className={styles.mono}>{d.date}</td>
+                              <td className={styles.num}>{td ? fmt(td.outside) : '—'}</td>
+                              <td className={styles.num}>{td ? fmt(td.ai) : '—'}</td>
+                              <td>
+                                <a href={ghUrl} className={styles.linkBtn} target="_blank" rel="noreferrer">
+                                  README.md →
+                                </a>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className={styles.panel}>
+                <div className={styles.panelHead}>
+                  <h3 className={styles.panelTitle}>Host Containment &amp; Kernel Logs</h3>
+                </div>
+                <div className={styles.tableWrap} style={{ maxHeight: 300 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Host Signal</th>
+                        <th className={styles.num}>Total Events</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className={styles.mono}>CONTAINER-EGRESS-BLOCK</td>
+                        <td className={styles.num}>{fmt(telemetry.totals.hostSecurity.egressBlock)}</td>
+                      </tr>
+                      <tr>
+                        <td className={styles.mono}>OUTPUT-DROP</td>
+                        <td className={styles.num}>{fmt(telemetry.totals.hostSecurity.outputDrop)}</td>
+                      </tr>
+                      <tr>
+                        <td className={styles.mono}>Retained Falco Events</td>
+                        <td className={styles.num}>{fmt(telemetry.totals.hostSecurity.falco)}</td>
+                      </tr>
+                      <tr>
+                        <td className={styles.mono}>METADATA-BLOCK (IMDS)</td>
+                        <td className={styles.num}>{fmt(telemetry.totals.hostSecurity.metadataBlock)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <footer className={styles.footnote}>
+          PRIVACY &amp; EVIDENCE BOUNDARY: Source and destination IP addresses and authorization credentials are scrubbed
+          before publication. Actors are salted opaque IDs. Payloads are rendered as inert text; zero models, tools, or
+          commands were executed.
+        </footer>
+      </div>
     </div>
   )
 }
