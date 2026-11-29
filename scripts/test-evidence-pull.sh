@@ -77,15 +77,34 @@ if echo "$output" | grep -iq "test-"; then
 	exit 1
 fi
 
+# The dashboard follows archive files with tail -F, which reads a replaced file again from its start.
+followed="$ARCHIVE/var/lib/attackbox-evidence/shipper/events-20261128.jsonl"
+before=$(stat -f %i "$followed" 2>/dev/null || stat -c %i "$followed")
+echo "test-more" >> "$FIXTURE/var/lib/attackbox-evidence/shipper/events-20261128.jsonl"
+bash scripts/evidence-pull.sh >/dev/null
+after=$(stat -f %i "$followed" 2>/dev/null || stat -c %i "$followed")
+if [[ "$before" != "$after" ]] || ! grep -q "test-more" "$followed"; then
+	echo "FAIL: pull replaced a followed file instead of updating it in place" >&2
+	exit 1
+fi
+
 LOCK_TEST="$(mktemp -d)"
 trap 'rm -rf "$FIXTURE" "$ARCHIVE" "$LOCK_TEST"' EXIT
 export ATTACKBOX_EVIDENCE_ARCHIVE="$LOCK_TEST"
-mkdir -p "$LOCK_TEST/.pull.lock"
+sleep 30 &
+holder=$!
+echo "$holder" > "$LOCK_TEST/.pull.pid"
 
-if output=$(bash scripts/evidence-pull.sh 2>&1) || echo "$output" | grep -q "already running"; then
-	echo "PASS: lock test"
-else
+if bash scripts/evidence-pull.sh >/dev/null 2>"$LOCK_TEST/err" || ! grep -q "already running" "$LOCK_TEST/err"; then
 	echo "FAIL: did not detect running instance" >&2
+	exit 1
+fi
+
+# A killed run leaves its lock behind; the next run must take it over.
+kill "$holder"
+wait "$holder" 2>/dev/null || true
+if ! bash scripts/evidence-pull.sh >/dev/null 2>"$LOCK_TEST/err" || [[ -e "$LOCK_TEST/.pull.pid" ]]; then
+	echo "FAIL: a stale lock blocked the pull or stayed behind" >&2
 	exit 1
 fi
 
