@@ -306,3 +306,215 @@
     grid-template-columns: 1fr;
   }
 }
+
+.container ::selection {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.container :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.button {
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--muted);
+  background: var(--raised);
+}
+
+.button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.datePicker,
+.filterGrid label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.datePicker {
+  grid-template-columns: auto minmax(12rem, 1fr);
+  align-items: center;
+}
+
+.datePicker select,
+.filterGrid :is(select, input) {
+  min-height: 36px;
+  padding: 6px 30px 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.filterGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(9rem, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 10px 0 22px;
+}
+
+.archiveSearch {
+  grid-column: 1 / -1;
+}
+
+.libraryLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 28rem);
+  gap: 24px;
+  align-items: start;
+}
+
+.requestList {
+  min-width: 0;
+}
+
+.requestTable {
+  max-height: none;
+}
+
+.requestTable table {
+  min-width: 760px;
+}
+
+.requestTable a[aria-current="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.requestDetail {
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 92px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  scroll-margin-top: 5rem;
+}
+
+.requestDetail h3 {
+  margin: 22px 0 4px;
+  font-size: 15px;
+}
+
+.detailHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.detailHeading h2 {
+  margin: 0;
+}
+
+.detailList {
+  margin: 16px 0;
+}
+
+.detailList div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.7fr) minmax(0, 1.3fr);
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.detailList dt {
+  color: var(--muted);
+}
+
+.detailList dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fieldList {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.promptMark {
+  color: var(--ok);
+}
+
+.inertText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .filterGrid {
+    grid-template-columns: repeat(3, minmax(9rem, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .libraryBar {
+    position: static;
+  }
+
+  .libraryBar .controls,
+  .datePicker {
+    width: 100%;
+  }
+
+  .datePicker {
+    grid-template-columns: 1fr;
+  }
+
+  .datePicker select {
+    width: 100%;
+  }
+
+  .filterGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .libraryLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .requestDetail {
+    position: static;
+    grid-row: 1;
+    max-height: none;
+  }
+
+  .requestList {
+    grid-row: 2;
+  }
+}

@@ -233,6 +233,7 @@ export function FindingsViewer({ days }: ViewerProps) {
       <div className={styles.container}>
         <header className={styles.bar}>
           <h1>AttackBox findings archive</h1>
+          <nav aria-label="Findings"><Link className={styles.link} href="/findings/prompt-library/">Prompt and request library →</Link></nav>
         </header>
         <main className={styles.main}>
           <p className={styles.notice}>No findings data available yet. Daily snapshots will appear here once generated.</p>
@@ -272,6 +273,7 @@ export function FindingsViewer({ days }: ViewerProps) {
     <div className={styles.container}>
       <header className={styles.bar}>
         <h1>AttackBox findings archive</h1>
+        <nav aria-label="Findings"><Link className={styles.link} href="/findings/prompt-library/">Prompt and request library →</Link></nav>
         <div className={styles.controls}>
           <div className={styles.segment} role="group" aria-label="Day selection">
             <button 
