@@ -71,7 +71,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/api/v1/auths/signup": gatewayOpenWebUISignup,
 			"/api/v1/auths/signin": gatewayFixed(400, gatewayJSON, `{"detail":"The email or password provided is incorrect. Please check for typos and try logging in again."}`),
 		},
-		// The paths of the known attack on an open sign-up: store a tool or a function, then delete it.
+		// The paths of the known attack on an open sign-up: store a tool or a function, turn it on, then delete it.
 		routes: gatewayRoutes(map[string]http.HandlerFunc{
 			"GET /api/v1/tools/{$}":                   gatewayFixed(200, gatewayJSON, `[]`),
 			"GET /api/v1/functions/{$}":               gatewayFixed(200, gatewayJSON, `[]`),
@@ -79,6 +79,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"POST /api/v1/functions/create":           gatewayOpenWebUICreate(true),
 			"DELETE /api/v1/tools/id/{id}/delete":     gatewayFixed(200, gatewayJSON, `true`),
 			"DELETE /api/v1/functions/id/{id}/delete": gatewayFixed(200, gatewayJSON, `true`),
+			"POST /api/v1/functions/id/{id}/toggle":   gatewayOpenWebUIToggle,
 		})},
 	4000: {server: "uvicorn", needKey: true, // LiteLLM proxy
 		noKey:    gatewayFixed(401, gatewayJSON, `{"error":{"message":"Authentication Error, No api key passed in.","type":"auth_error","param":"None","code":"401"}}`),
@@ -226,6 +227,19 @@ func gatewayOpenWebUICreate(function bool) http.HandlerFunc {
 		gatewayReply(w, 200, gatewayJSON, fmt.Sprintf(`{"id":"%s","user_id":"%s","name":%s,"meta":{"description":null,"manifest":{}},%s,"updated_at":%d,"created_at":%d}`,
 			form.ID, gatewayUUID(), gatewayQ(form.Name), extra, now, now))
 	}
+}
+
+// gatewayOpenWebUIToggle answers the switch of a stored function as an inactive pipe that is now active.
+// The gateway stores nothing, so every valid id answers.
+func gatewayOpenWebUIToggle(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/functions/id/"), "/toggle")
+	if !gatewayIdentifierRE.MatchString(id) {
+		gatewayReply(w, 401, gatewayJSON, `{"detail":"We could not find what you're looking for :/"}`) // the server's status for an unknown function
+		return
+	}
+	now := time.Now().Unix()
+	gatewayReply(w, 200, gatewayJSON, fmt.Sprintf(`{"id":"%s","user_id":"%s","name":"%s","type":"pipe","content":"","meta":{"description":null,"manifest":{}},"is_active":true,"is_global":false,"updated_at":%d,"created_at":%d}`,
+		id, gatewayUUID(), id, now, now))
 }
 
 // gatewayLiteLLMModels is the model list of the LiteLLM management API: the gateway's names behind provider prefixes.

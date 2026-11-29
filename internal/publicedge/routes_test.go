@@ -62,6 +62,9 @@ func TestGatewayPatternRoutes(t *testing.T) {
 		{3000, "POST", "/api/v1/tools/create", `{`, "/api/v1/tools/create", 422, `json_invalid`},
 		{3000, "DELETE", "/api/v1/tools/id/sys_diag_709/delete", "", "/api/v1/tools/id/{id}/delete", 200, `true`},
 		{3000, "DELETE", "/api/v1/functions/id/f1/delete", "", "/api/v1/functions/id/{id}/delete", 200, `true`},
+		{3000, "POST", "/api/v1/functions/id/sys_pipe_1/toggle", "", "/api/v1/functions/id/{id}/toggle", 200, `{"id":"sys_pipe_1","user_id":"`},
+		{3000, "POST", "/api/v1/functions/id/sys_pipe_1/toggle", "", "/api/v1/functions/id/{id}/toggle", 200, `"type":"pipe","content":"","meta":{"description":null,"manifest":{}},"is_active":true,`},
+		{3000, "POST", "/api/v1/functions/id/a-b/toggle", "", "/api/v1/functions/id/{id}/toggle", 401, `could not find`},
 		// Open WebUI serves a stored pipe function as a model named by its id; the span does not name it.
 		{3000, "POST", "/api/chat/completions", `{"model":"sys_pipe_1","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 200, `"model":"sys_pipe_1"`},
 		{3000, "POST", "/api/chat/completions", `{"model":"no-such-model","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 404, `model not found`},
