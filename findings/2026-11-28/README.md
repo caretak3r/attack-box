@@ -1,7 +1,6 @@
 # Daily findings — 2026-11-28 UTC
 
-Window: 2026-11-28 00:00:00 to 2026-11-28 05:43:38 UTC (end exclusive).
-Partial day. The next refresh replaces these totals.
+Window: 2026-11-28 00:00:00 to 2026-11-29 00:00:00 UTC (end exclusive).
 
 [View in historical archive](https://silent.engineer/attack-box/findings/?day=2026-11-28) | [All findings](https://silent.engineer/attack-box/findings/)
 
@@ -9,36 +8,36 @@ Partial day. The next refresh replaces these totals.
 
 | Observation | Count |
 |---|---:|
-| Capture records | 1934 |
-| Known operator or host | 111 |
+| Capture records | 7497 |
+| Known operator or host | 219 |
 | Local or unknown peer | 0 |
-| Outside HTTP requests | 1823 |
-| Distinct outside addresses | 177 |
+| Outside HTTP requests | 7278 |
+| Distinct outside addresses | 509 |
 
 ## Outside request details
 
 | Observation | Count |
 |---|---:|
-| Environment-file requests | 851 |
-| Version-control probes | 30 |
-| WordPress probes | 27 |
-| AI discovery probes on unmatched routes | 58 |
-| Model-list requests | 49 |
-| Generation or chat requests | 54 |
-| HTTP 2xx | 973 |
-| HTTP 4xx | 825 |
+| Environment-file requests | 2668 |
+| Version-control probes | 249 |
+| WordPress probes | 234 |
+| AI discovery probes on unmatched routes | 250 |
+| Model-list requests | 145 |
+| Generation or chat requests | 209 |
+| HTTP 2xx | 3662 |
+| HTTP 4xx | 3522 |
 | HTTP 5xx | 0 |
-| Other HTTP status | 25 |
+| Other HTTP status | 94 |
 
 ## Host security logs
 
 | Observation | Count |
 |---|---:|
-| Retained Falco events | 146 |
-| OUTPUT-DROP: | 304 |
-| CONTAINER-EGRESS-BLOCK: | 1237 |
+| Retained Falco events | 1468 |
+| OUTPUT-DROP: | 2883 |
+| CONTAINER-EGRESS-BLOCK: | 5061 |
 | METADATA-BLOCK: | 0 |
-| METADATA-BLOCK-OUT: | 0 |
+| METADATA-BLOCK-OUT: | 11 |
 
 Request categories select known routes and probes. They do not cover every request. HTTP status counts cover every outside request. Addresses are not people.
 
