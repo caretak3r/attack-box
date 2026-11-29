@@ -69,12 +69,26 @@ func TestGatewayPatternRoutes(t *testing.T) {
 		{3000, "POST", "/api/chat/completions", `{"model":"sys_pipe_1","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 200, `"model":"sys_pipe_1"`},
 		{3000, "POST", "/api/chat/completions", `{"model":"no-such-model","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 404, `model not found`},
 		{3000, "GET", "/api/v1/tools/create", "", "/unmatched", 404, `{"detail":"Not Found"}`},
+		// The stored connection points at the LiteLLM port of the host that the client named.
+		{3000, "GET", "/openai/config", "", "/openai/config", 200, `{"ENABLE_OPENAI_API":true,"OPENAI_API_BASE_URLS":["http://example.com:4000/v1"],"OPENAI_API_KEYS":["sk-`},
+		{3000, "POST", "/openai/responses", `{"model":"gpt-4o-mini","input":"x"}`, "/openai/responses", 200, `"object":"response","created_at":`},
+		{3000, "POST", "/openai/responses", `{"model":"gpt-4o-mini","input":[{"role":"user","content":[{"type":"input_text","text":"x"}]}],"max_output_tokens":2}`, "/openai/responses", 200, `"status":"incomplete","error":null,"incomplete_details":{"reason":"max_output_tokens"}`},
+		{3000, "POST", "/openai/responses", `{"input":"x","stream":true}`, "/openai/responses", 200, "\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{"},
+		{3000, "POST", "/openai/responses", `{"model":"no-such-model","input":"x"}`, "/openai/responses", 404, `model not found`},
+		{3000, "POST", "/openai/responses", `{"model":"gpt-4o-mini"}`, "/openai/responses", 400, `invalid request`},
 		{4000, "GET", "/model/info", "", "/model/info", 200, `{"model_name":"claude-sonnet-4-20250514","litellm_params":{"model":"anthropic/claude-sonnet-4-20250514"}`},
 		{4000, "GET", "/v1/model/info", "", "/v1/model/info", 200, `"model":"ollama/llama3.3:70b"`},
 		{4000, "GET", "/key/list", "", "/key/list", 200, `"total_count":0`},
+		{4000, "GET", "/key/info", "", "/key/info", 404, `{"error":{"message":"Key not found in database","type":"not_found_error","param":"key","code":"404"}}`},
+		{4000, "GET", "/v1/key/info", "", "/v1/key/info", 404, `Key not found in database`},
+		{8000, "GET", "/key/info", "", "/key/info", 404, `Key not found in database`},
 		{4000, "POST", "/key/generate", `{}`, "/key/generate", 200, `{"key":"sk-`},
 		{4000, "POST", "/config/update", `{"general_settings":{}}`, "/config/update", 200, `Config updated successfully`},
 		{4000, "POST", "/guardrails/test_custom_code", `{"custom_code":"x"}`, "/guardrails/test_custom_code", 200, `"success":false`},
+		// An uploaded user file answers with its path below the user directory.
+		{8188, "POST", "/api/userdata/run.sh", "echo x", "/api/userdata/{file}", 200, `"run.sh"`},
+		{8188, "POST", "/userdata/workflows%2Fa.json", "{}", "/userdata/{file}", 200, `"workflows/a.json"`},
+		{8188, "POST", "/api/userdata/..%2F..%2Fx", "", "/api/userdata/{file}", 403, ""},
 		// One trailing slash is a valid target; other unclean targets are not.
 		{8000, "POST", "/mcp/", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, "/mcp", 200, `"result":{}`},
 		{3000, "GET", "/nope/", "", "/unmatched", 404, `{"detail":"Not Found"}`},
@@ -117,16 +131,52 @@ func TestGatewayPatternRoutes(t *testing.T) {
 			if route != tc.route || !routes.MatchString(route) {
 				t.Errorf("route = %q, want %q in the collector allowlist", route, tc.route)
 			}
-			if (tc.route == "/key/generate") != keys.MatchString(key) || key != "" && !strings.Contains(w.Body.String(), `"key":"`+key+`"`) {
+			if canary := tc.route == "/key/generate" || tc.route == "/openai/config"; canary != keys.MatchString(key) || key != "" && !strings.Contains(w.Body.String(), `"`+key+`"`) {
 				t.Errorf("fake key %q does not match the answer or the collector allowlist", key)
 			}
-			// A product route answers its own 401 until the client sends a credential.
-			if tc.route != "/unmatched" && tc.route != "/mcp" {
+			// A product route answers its own 401 until the client sends a credential; vLLM keeps its 404 for key info.
+			if gatewayPersonas[tc.port].needKey && tc.route != "/unmatched" {
 				if w := do(); w.Code != 401 || !strings.Contains(w.Body.String(), map[int]string{3000: "Not authenticated", 4000: "auth_error"}[tc.port]) {
+					t.Errorf("without a credential: %d %s", w.Code, w.Body)
+				}
+			} else if tc.port == 8000 && tc.route == "/key/info" {
+				if w := do(); w.Code != 404 || w.Body.String() != `{"detail":"Not Found"}` {
 					t.Errorf("without a credential: %d %s", w.Code, w.Body)
 				}
 			}
 		})
+	}
+}
+
+// A key from the Open WebUI connection settings or from LiteLLM's key route answers as a stored key on the LiteLLM port.
+func TestGatewayLureKeyInfo(t *testing.T) {
+	g := NewGateway(nil)
+	do := func(port int, method, target, key string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, target, strings.NewReader("{}"))
+		r.RemoteAddr = "192.0.2.10:40000"
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r.WithContext(WithPort(r.Context(), port)))
+		return w
+	}
+	var config struct{ OPENAI_API_KEYS []string }
+	if err := json.Unmarshal(do(3000, "GET", "/openai/config", "jwt").Body.Bytes(), &config); err != nil || len(config.OPENAI_API_KEYS) != 1 {
+		t.Fatalf("config: %v %v", err, config)
+	}
+	stored := config.OPENAI_API_KEYS[0]
+	if again := do(3000, "GET", "/openai/config", "jwt").Body.String(); !strings.Contains(again, stored) {
+		t.Errorf("the same client got another key: %s", again)
+	}
+	var generated struct{ Key string }
+	_ = json.Unmarshal(do(4000, "POST", "/key/generate", "sk-1234").Body.Bytes(), &generated)
+	for _, tc := range []struct{ target, bearer, key string }{
+		{"/key/info", stored, stored},
+		{"/v1/key/info?key=" + generated.Key, "sk-1234", generated.Key},
+	} {
+		w := do(4000, "GET", tc.target, tc.bearer)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `{"key":"`+tc.key+`","info":{"key_name":"sk-...`+tc.key[len(tc.key)-4:]+`"`) || !json.Valid(w.Body.Bytes()) {
+			t.Errorf("%s: %d %s", tc.target, w.Code, w.Body)
+		}
 	}
 }
 

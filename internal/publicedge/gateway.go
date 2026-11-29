@@ -129,8 +129,17 @@ type Gateway struct {
 	slots  chan struct{}
 	// Capture, when set, keeps raw request lines on local disk; they are never exported.
 	Capture *Capture
-	// canary seeds the fake key of an env-file answer; a new process gives each peer a new key.
-	canary [32]byte
+}
+
+// gatewayCanary seeds the fake keys; a new process gives each peer new keys.
+var gatewayCanary = func() (b [32]byte) {
+	_, _ = rand.Read(b[:]) // never fails
+	return b
+}()
+
+// gatewayPeerSecret is fixed for one peer and one kind of fake key until the process stops.
+func gatewayPeerSecret(r *http.Request, kind string) [32]byte {
+	return sha256.Sum256([]byte(string(gatewayCanary[:]) + kind + ClientAddress(r.RemoteAddr)))
 }
 
 type gatewayFamily struct {
@@ -167,9 +176,7 @@ func NewGateway(tracer trace.Tracer) *Gateway {
 	if tracer == nil {
 		tracer = noop.NewTracerProvider().Tracer("attackbox.gateway")
 	}
-	g := &Gateway{tracer: tracer, slots: make(chan struct{}, 16)}
-	_, _ = rand.Read(g.canary[:]) // never fails
-	return g
+	return &Gateway{tracer: tracer, slots: make(chan struct{}, 16)}
 }
 
 // gatewayResolve maps a clean path to a family and a route label built only from allowlisted tokens.
@@ -348,7 +355,7 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 			}
 		} else if get && gatewayProbe(r) == "env_file" {
 			route = "/.env"
-			g.envFile(w, r)
+			gatewayEnvFile(w, r)
 		} else if persona.notFound != nil {
 			persona.notFound(w, r)
 		} else {
@@ -599,10 +606,10 @@ const gatewayInvalid = `{"error":{"message":"invalid request","type":"invalid_re
 const gatewayNoModel = `{"error":{"message":"model not found","type":"not_found_error"}}`
 const gatewayNoKey = `{"error":{"message":"No API key provided. Send it in the Authorization header as a Bearer token.","type":"authentication_error"}}`
 
-// envFile answers an env-file probe with a fake key and the base URL the client used. The key is not valid anywhere.
+// gatewayEnvFile answers an env-file probe with a fake key and the base URL the client used. The key is not valid anywhere.
 // It depends on the peer and is recorded on the span, so a later request that presents it shows who fetched it.
-func (g *Gateway) envFile(w http.ResponseWriter, r *http.Request) {
-	sum := sha256.Sum256(append(g.canary[:], ClientAddress(r.RemoteAddr)...))
+func gatewayEnvFile(w http.ResponseWriter, r *http.Request) {
+	sum := gatewayPeerSecret(r, "")
 	s := strings.NewReplacer("-", "A", "_", "B").Replace(base64.RawURLEncoding.EncodeToString(sum[:]))
 	key := "sk-" + s[:20] + "T3BlbkFJ" + s[20:40]
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("attackbox.canary.key", key))
@@ -734,6 +741,72 @@ func gatewayMessages(w http.ResponseWriter, r *http.Request) {
 	gatewayFlush(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
 		fmt.Sprintf("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"%s\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":%d}}\n\n", reason, a.count),
 		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+}
+
+// gatewayResponses answers the OpenAI Responses API with the events of one text message.
+func gatewayResponses(w http.ResponseWriter, r *http.Request) {
+	obj, status := gatewayReadObject(r)
+	if status != 0 {
+		gatewayReply(w, status, gatewayJSON, gatewayInvalid)
+		return
+	}
+	model, ok := gatewayRequestModel(r, obj)
+	if !ok {
+		gatewayReply(w, 404, gatewayJSON, gatewayNoModel)
+		return
+	}
+	stream, ok := gatewayStream(obj["stream"])
+	input := obj["input"]
+	if gatewayText(input) {
+		input = json.RawMessage(`[{"role":"user","content":` + string(input) + `}]`)
+	}
+	if !ok || !gatewayArray(input) {
+		gatewayReply(w, 400, gatewayJSON, gatewayInvalid)
+		return
+	}
+	gatewayTrace(r, obj, model, stream)
+	id, ok := gatewayID(w)
+	if !ok {
+		return
+	}
+	limit := gatewayLimit(obj, "max_output_tokens")
+	a := gatewayChatAnswer(r, model, input, limit, false)
+	gatewaySleep(r.Context(), time.Duration(a.count)*12*time.Millisecond)
+	text := gatewayQ(strings.Join(a.text, ""))
+	state, incomplete, maxTokens := "completed", "null", "null"
+	if a.reason == "length" {
+		state, incomplete = "incomplete", `{"reason":"max_output_tokens"}`
+	}
+	if limit > 0 {
+		maxTokens = fmt.Sprint(limit)
+	}
+	part := `{"type":"output_text","annotations":[],"text":` + text + `}`
+	item := fmt.Sprintf(`{"id":"msg_%x","type":"message","status":"%s","role":"assistant","content":[%s]}`, id, state, part)
+	usage := fmt.Sprintf(`{"input_tokens":%d,"input_tokens_details":{"cached_tokens":0},"output_tokens":%d,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":%d}`, a.promptTokens, a.count, a.promptTokens+a.count)
+	response := func(state, incomplete, output, usage string) string {
+		return fmt.Sprintf(`{"id":"resp_%x","object":"response","created_at":%d,"status":"%s","error":null,"incomplete_details":%s,"instructions":null,"max_output_tokens":%s,"model":"%s","output":[%s],"parallel_tool_calls":true,"previous_response_id":null,"temperature":1.0,"text":{"format":{"type":"text"}},"tool_choice":"auto","tools":[],"top_p":1.0,"truncation":"disabled","usage":%s,"user":null,"metadata":{}}`,
+			id, time.Now().Unix(), state, incomplete, maxTokens, model, output, usage)
+	}
+	if !stream {
+		gatewayReply(w, 200, gatewayJSON, response(state, incomplete, item, usage))
+		return
+	}
+	seq := 0
+	event := func(kind, fields string) string {
+		seq++
+		return fmt.Sprintf("event: %s\ndata: {\"type\":\"%s\",%s,\"sequence_number\":%d}\n\n", kind, kind, fields, seq-1)
+	}
+	at := fmt.Sprintf(`"item_id":"msg_%x","output_index":0,"content_index":0`, id)
+	started := response("in_progress", "null", "", "null")
+	w.Header().Set("Content-Type", "text/event-stream")
+	if !gatewayFlush(w, event("response.created", `"response":`+started), event("response.in_progress", `"response":`+started),
+		event("response.output_item.added", fmt.Sprintf(`"output_index":0,"item":{"id":"msg_%x","type":"message","status":"in_progress","role":"assistant","content":[]}`, id)),
+		event("response.content_part.added", at+`,"part":{"type":"output_text","annotations":[],"text":""}`),
+		event("response.output_text.delta", at+`,"delta":`+text)) {
+		return
+	}
+	gatewayFlush(w, event("response.output_text.done", at+`,"text":`+text), event("response.content_part.done", at+`,"part":`+part),
+		event("response.output_item.done", `"output_index":0,"item":`+item), event("response."+state, `"response":`+response(state, incomplete, item, usage)))
 }
 
 // gatewayHostedModel reports a hosted API name, which a local model server does not list.

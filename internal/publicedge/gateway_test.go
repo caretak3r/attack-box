@@ -499,7 +499,11 @@ func TestGatewayEnvFile(t *testing.T) {
 	if _, other := fetch(g, "GET", "/.env", "203.0.113.43:1000", host); other == first || !form.MatchString(other) {
 		t.Error("two peers got one key")
 	}
-	if _, restarted := fetch(NewGateway(nil), "GET", "/.env", peer, host); restarted == first || !form.MatchString(restarted) {
+	seed := gatewayCanary
+	gatewayCanary[0] ^= 0xff // a new process draws another seed
+	_, restarted := fetch(g, "GET", "/.env", peer, host)
+	gatewayCanary = seed
+	if restarted == first || !form.MatchString(restarted) {
 		t.Error("a new process gave the old key")
 	}
 	if _, body := fetch(g, "GET", "/.env", peer, `bad"host`); body != "APP_ENV=production\nOPENAI_API_KEY="+m[1]+"\n" {

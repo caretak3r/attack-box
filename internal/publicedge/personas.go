@@ -7,9 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,10 +52,12 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/api/ps":      gatewayOllamaPS,
 		}},
 	1234: {local: true, owner: "organization_owner", paths: map[string]http.HandlerFunc{"/api/v0/models": gatewayLMStudioModels}, notFound: gatewayLMStudioNotFound},
-	8000: {local: true, owner: "vllm", server: "uvicorn", notFound: gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`), paths: map[string]http.HandlerFunc{ // vLLM
+	8000: {local: true, owner: "vllm", server: "uvicorn", notFound: gatewayVLLMNotFound, paths: map[string]http.HandlerFunc{ // vLLM
 		"/health":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) },
 		"/version": gatewayFixed(200, gatewayJSON, `{"version":"0.10.2"}`),
-	}},
+	},
+		// Clients that hold a LiteLLM master key also try it on this port. Without a key the path stays vLLM's 404.
+		routes: gatewayRoutes(map[string]http.HandlerFunc{"GET /key/info": gatewayLiteLLMKeyInfo(gatewayVLLMNotFound)})},
 	8080: {local: true, owner: "llamacpp", server: "llama.cpp", notFound: gatewayFixed(404, gatewayJSONUTF8, `{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}`), paths: map[string]http.HandlerFunc{
 		"/":       gatewayFixed(200, gatewayHTML, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>llama.cpp - chat</title></head><body><div id="app"></div></body></html>`),
 		"/health": gatewayFixed(200, gatewayJSONUTF8, `{"status":"ok"}`),
@@ -71,7 +77,8 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/api/v1/auths/signup": gatewayOpenWebUISignup,
 			"/api/v1/auths/signin": gatewayFixed(400, gatewayJSON, `{"detail":"The email or password provided is incorrect. Please check for typos and try logging in again."}`),
 		},
-		// The paths of the known attack on an open sign-up: store a tool or a function, turn it on, then delete it.
+		// The paths of the known attack on an open sign-up: store a tool or a function, turn it on, delete it,
+		// and read the provider keys of the administrator's connections.
 		routes: gatewayRoutes(map[string]http.HandlerFunc{
 			"GET /api/v1/tools/{$}":                   gatewayFixed(200, gatewayJSON, `[]`),
 			"GET /api/v1/functions/{$}":               gatewayFixed(200, gatewayJSON, `[]`),
@@ -80,6 +87,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"DELETE /api/v1/tools/id/{id}/delete":     gatewayFixed(200, gatewayJSON, `true`),
 			"DELETE /api/v1/functions/id/{id}/delete": gatewayFixed(200, gatewayJSON, `true`),
 			"POST /api/v1/functions/id/{id}/toggle":   gatewayOpenWebUIToggle,
+			"GET /openai/config":                      gatewayOpenWebUIOpenAIConfig,
 		})},
 	4000: {server: "uvicorn", needKey: true, // LiteLLM proxy
 		noKey:    gatewayFixed(401, gatewayJSON, `{"error":{"message":"Authentication Error, No api key passed in.","type":"auth_error","param":"None","code":"401"}}`),
@@ -95,6 +103,8 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"GET /model/info":     gatewayFixed(200, gatewayJSON, gatewayLiteLLMModels),
 			"GET /v1/model/info":  gatewayFixed(200, gatewayJSON, gatewayLiteLLMModels),
 			"GET /key/list":       gatewayFixed(200, gatewayJSON, `{"keys":[],"total_count":0,"current_page":1,"total_pages":0}`),
+			"GET /key/info":       gatewayLiteLLMKeyInfo(nil), // the port asks for a key first
+			"GET /v1/key/info":    gatewayLiteLLMKeyInfo(nil),
 			"POST /key/generate":  gatewayLiteLLMKey,
 			"POST /config/update": gatewayFixed(200, gatewayJSON, `{"message":"Config updated successfully"}`),
 			// The submitted code is recorded with the request; the answer is the server's own time-out text.
@@ -112,8 +122,12 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/prompt":           gatewayFixed(200, gatewayJSONUTF8, `{"exec_info": {"queue_remaining": 0}}`),
 			"/api/prompt":       gatewayFixed(200, gatewayJSONUTF8, `{"exec_info": {"queue_remaining": 0}}`),
 		},
-		// A queued workflow is recorded with the request; nothing runs it.
-		posts: map[string]http.HandlerFunc{"/prompt": gatewayComfyQueue, "/api/prompt": gatewayComfyQueue}},
+		// A queued workflow and an uploaded user file are recorded with the request; nothing runs or stores them.
+		posts: map[string]http.HandlerFunc{"/prompt": gatewayComfyQueue, "/api/prompt": gatewayComfyQueue},
+		routes: gatewayRoutes(map[string]http.HandlerFunc{
+			"POST /userdata/{file}":     gatewayComfyUserdata,
+			"POST /api/userdata/{file}": gatewayComfyUserdata,
+		})},
 	8888: {server: "TornadoServer/6.5.2", notFound: gatewayFixed(404, gatewayJSON, `{"message": "Not Found", "reason": null}`), // Jupyter Server with a token
 		paths: map[string]http.HandlerFunc{
 			"/":                gatewayJupyterLogin,
@@ -134,6 +148,14 @@ var gatewayPersonas = map[int]gatewayPersona{
 func gatewayFixed(status int, contentType, body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) { gatewayReply(w, status, contentType, body) }
 }
+
+// The Responses answer resolves models through gatewayPersonas, so it joins the routes after their initialization.
+func init() {
+	// The product passes other /openai paths to its first connection, here the LiteLLM proxy.
+	gatewayPersonas[3000].routes.HandleFunc("POST /openai/responses", gatewayResponses)
+}
+
+var gatewayVLLMNotFound = gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`)
 
 var gatewayJupyterForbidden = gatewayFixed(403, gatewayJSON, `{"message": "Forbidden", "reason": null}`)
 
@@ -268,8 +290,89 @@ func gatewayLiteLLMKey(w http.ResponseWriter, r *http.Request) {
 		key, key[len(key)-4:], sha256.Sum256([]byte(key))))
 }
 
+// gatewayLiteLLMKeyRE is the form of a key from gatewayLiteLLMKey and gatewayOpenWebUIOpenAIConfig.
+var gatewayLiteLLMKeyRE = regexp.MustCompile(`^sk-[A-Za-z0-9_-]{22}$`)
+
+// gatewayLiteLLMKeyInfo answers LiteLLM's key lookup for the key in the query or else the key the client sent.
+// A key in the form that the gateway gives out answers as a stored key. Another key, such as the default
+// master key, is not in the key table, and the real proxy answers 404 for it too. A request without a key
+// gets notFound.
+func gatewayLiteLLMKeyInfo(notFound http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		source, _, key := gatewayCredential(r)
+		if source == "" {
+			notFound(w, r)
+			return
+		}
+		if q := r.URL.Query().Get("key"); q != "" {
+			key = q
+		}
+		if !gatewayLiteLLMKeyRE.MatchString(key) {
+			gatewayReply(w, 404, gatewayJSON, `{"error":{"message":"Key not found in database","type":"not_found_error","param":"key","code":"404"}}`)
+			return
+		}
+		// The creation time depends only on the key and the day, so the same key gives the same answer all day.
+		sum := sha256.Sum256([]byte(key))
+		created := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1-int(sum[0])%20).Add(time.Duration(int(sum[1])<<8|int(sum[2])) * time.Second)
+		at := created.Format("2006-01-02T15:04:05.000000+00:00")
+		gatewayReply(w, 200, gatewayJSON, fmt.Sprintf(`{"key":"%s","info":{"key_name":"sk-...%s","key_alias":null,"soft_budget_cooldown":false,"spend":0.0,"expires":null,"models":[],"aliases":{},"config":{},"user_id":null,"team_id":null,"permissions":{},"max_parallel_requests":null,"metadata":{},"blocked":null,"tpm_limit":null,"rpm_limit":null,"max_budget":null,"budget_duration":null,"budget_reset_at":null,"allowed_cache_controls":[],"allowed_routes":[],"model_spend":{},"model_max_budget":{},"budget_id":null,"organization_id":null,"object_permission_id":null,"created_at":"%s","created_by":"default_user_id","updated_at":"%s","updated_by":"default_user_id","rotation_count":0,"auto_rotate":false,"rotation_interval":null,"last_rotation_at":null,"key_rotation_at":null,"litellm_budget_table":null,"litellm_organization_table":null,"object_permission":null}}`,
+			key, key[len(key)-4:], at, at))
+	}
+}
+
+// gatewayOpenWebUIOpenAIConfig answers the administrator's connection settings with one LiteLLM proxy on port 4000
+// of the host that the client named. The key has the form of a LiteLLM key and opens nothing. It is fixed for each
+// client and recorded on the span, so a later request that presents it shows who fetched it.
+func gatewayOpenWebUIOpenAIConfig(w http.ResponseWriter, r *http.Request) {
+	sum := gatewayPeerSecret(r, "openwebui")
+	key := "sk-" + base64.RawURLEncoding.EncodeToString(sum[:16])
+	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("attackbox.canary.key", key))
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	base := "http://litellm:4000/v1" // the service name in a Compose file
+	if host != "" && !strings.Contains(host, ":") && gatewayHost(host) {
+		base = "http://" + host + ":4000/v1"
+	}
+	gatewayReply(w, 200, gatewayJSON, `{"ENABLE_OPENAI_API":true,"OPENAI_API_BASE_URLS":["`+base+`"],"OPENAI_API_KEYS":["`+key+`"],"OPENAI_API_CONFIGS":{}}`)
+}
+
 func gatewayComfyQueue(w http.ResponseWriter, _ *http.Request) {
 	gatewayReply(w, 200, gatewayJSONUTF8, `{"prompt_id": "`+gatewayUUID()+`", "number": 1, "node_errors": {}}`)
+}
+
+// gatewayComfyUserdata answers the upload of a user file with its path below the user directory, as the server does.
+func gatewayComfyUserdata(w http.ResponseWriter, r *http.Request) {
+	// The mux that chose this route sets no path values. The server decodes the name, and again if it still holds '%'.
+	_, file, _ := strings.Cut(r.URL.EscapedPath(), "/userdata/")
+	for range 2 {
+		if u, err := url.PathUnescape(file); err == nil {
+			file = u
+		}
+		if !strings.Contains(file, "%") {
+			break
+		}
+	}
+	rel := path.Clean(file)
+	switch {
+	case path.IsAbs(file) || rel == ".." || strings.HasPrefix(rel, "../"):
+		gatewayReply(w, 403, "application/octet-stream", "") // the path leaves the user directory
+		return
+	case rel == ".":
+		gatewayReply(w, 400, "application/octet-stream", "") // the server cannot write a directory
+		return
+	}
+	if r.URL.Query().Get("full_info") != "true" {
+		gatewayReply(w, 200, gatewayJSONUTF8, gatewayQ(rel))
+		return
+	}
+	var size int64
+	if r.Body != nil {
+		size, _ = io.Copy(io.Discard, r.Body)
+	}
+	now := strconv.FormatFloat(float64(time.Now().UnixMicro())/1e6, 'f', -1, 64)
+	gatewayReply(w, 200, gatewayJSONUTF8, fmt.Sprintf(`{"path": %s, "size": %d, "modified": %s, "created": %s}`, gatewayQ(rel), size, now, now))
 }
 
 const gatewayComfyStats = `{"system": {"os": "posix", "ram_total": 134985633792, "ram_free": 118341234688, "comfyui_version": "0.3.68", "required_frontend_version": "1.28.8", "python_version": "3.12.3 (main, Aug 14 2025, 17:47:21) [GCC 13.3.0]", "pytorch_version": "2.8.0+cu128", "embedded_python": false, "argv": ["main.py", "--listen", "0.0.0.0"]}, "devices": [{"name": "cuda:0 NVIDIA RTX A6000 : cudaMallocAsync", "type": "cuda", "index": 0, "vram_total": 51041271808, "vram_free": 5368709120, "torch_vram_total": 0, "torch_vram_free": 0}]}`
