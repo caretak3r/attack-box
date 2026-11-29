@@ -31,6 +31,20 @@ go run ./cmd/attackbox-live -dir ~/.local/share/attackbox-evidence
 
 The directory must hold the evidence paths under their absolute host paths, for example `<dir>/var/lib/attackbox-public-capture/requests/capture-20241128.jsonl`. The dashboard follows these files. `scripts/evidence-pull.sh` updates them in place every 15 minutes, so the data in this mode can be 15 minutes old.
 
+### Read audit history
+
+Select **Archive history**. This page reads the dated public request files in the Mac archive. The live feed's seven-day and 300-row limits do not apply.
+
+1. Select a UTC date and a traffic type. **All** includes operator and test requests.
+2. Select a peer address to filter to that peer. Use the date links to keep the filter across days.
+3. Select a timestamp for the request record. Use its previous and next links to move through the filtered requests.
+
+A record shows the capture filename and line number, the observed peer and User-Agent, and the body state. The file can contain data that this view withholds. The view does not add a raw export, change retention, or recover missing bodies. A peer address and a User-Agent do not identify a person.
+
+Keep the dashboard on loopback. A process on the same Mac can access it. Filter values can remain in browser history. Do not share history URLs with private filter values.
+
+The [public request library](https://silent.engineer/attack-box/findings/prompt-library/) is separate. It has sanitized records and individual Markdown files. It cannot connect to the Mac archive.
+
 ## Data sources
 
 | Source | Content | Delay |

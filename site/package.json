@@ -3,8 +3,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
+    "prebuild": "python3 ../scripts/request-archive.py verify --data ../findings/request-archive --findings ../findings",
     "build": "next build --webpack",
-    "postbuild": "pagefind --site out --output-path out/_pagefind"
+    "postbuild": "pagefind --site out --output-path out/_pagefind && python3 ../scripts/request-archive.py render --data ../findings/request-archive --findings ../findings --out out/findings/prompt-library"
   },
   "dependencies": {
     "@theguild/remark-mermaid": "^0.3.0",

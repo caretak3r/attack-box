@@ -430,7 +430,7 @@ func TestFlowBucketsOverflowNodes(t *testing.T) {
 func TestHandlerRefusesOtherOriginsAndMethods(t *testing.T) {
 	st := newStore(1000)
 	hosts := map[string]bool{"127.0.0.1:8765": true}
-	h := handler(st, hosts, []int{443}, &sourceStatus{})
+	h := handler(st, hosts, []int{443}, &sourceStatus{}, "")
 	tests := []struct {
 		host   string
 		method string
@@ -846,7 +846,7 @@ func TestStatePanelsAndAggregation(t *testing.T) {
 func TestStaticServing(t *testing.T) {
 	st := newStore(1000)
 	hosts := map[string]bool{"localhost:8080": true}
-	h := handler(st, hosts, []int{443}, &sourceStatus{})
+	h := handler(st, hosts, []int{443}, &sourceStatus{}, "")
 	server := httptest.NewServer(h)
 	defer server.Close()
 
@@ -1067,7 +1067,7 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 	for _, source := range []string{"capture", "otel", "shipper"} {
 		status.set(source, "following", "", offsetTime)
 	}
-	h := handler(st, map[string]bool{"localhost:8080": true}, []int{443}, status)
+	h := handler(st, map[string]bool{"localhost:8080": true}, []int{443}, status, "")
 	req := httptest.NewRequest("GET", "http://localhost:8080/api/state?window=7d&who=all", nil)
 	req.Host = "localhost:8080"
 	w := httptest.NewRecorder()

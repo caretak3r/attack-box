@@ -1300,8 +1300,9 @@ func readLines(r io.Reader, fn func([]byte)) error {
 	return sc.Err()
 }
 
-func handler(st *store, allowedHosts map[string]bool, ports []int, status *sourceStatus) http.Handler {
+func handler(st *store, allowedHosts map[string]bool, ports []int, status *sourceStatus, archiveRoot string) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/history", &historyServer{root: archiveRoot, store: st, allowedHosts: allowedHosts})
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		if !allowedHosts[r.Host] || r.Method != "GET" {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -1360,6 +1361,10 @@ func handler(st *store, allowedHosts map[string]bool, ports []int, status *sourc
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == "/history.html" {
+			http.NotFound(w, r)
+			return
+		}
 		path := r.URL.Path
 		if path == "/" {
 			path = "/index.html"
@@ -1397,8 +1402,8 @@ func main() {
 	keep := flag.Int("keep", 200000, "events to keep")
 	flag.Parse()
 
-	if !strings.HasPrefix(*listen, "127.") && !strings.HasPrefix(*listen, "[::1]") {
-		log.Fatal("listen must be loopback")
+	if !isLoopbackHostPort(*listen) {
+		log.Fatal("listen must be a numeric loopback address")
 	}
 
 	var ports []int
@@ -1457,7 +1462,7 @@ func main() {
 	}
 
 	allowedHosts := map[string]bool{*listen: true}
-	srv := &http.Server{Addr: *listen, Handler: handler(st, allowedHosts, ports, status)}
+	srv := &http.Server{Addr: *listen, Handler: handler(st, allowedHosts, ports, status, *dir)}
 
 	go func() {
 		log.Printf("Listening on http://%s/", *listen)

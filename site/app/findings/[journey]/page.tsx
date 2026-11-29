@@ -48,6 +48,7 @@ export default async function Journey({ params }: Props) {
             : <time dateTime={time}>{time}</time>} · {request} → {status}</summary>
           {finalUser && <p><strong>Final user input</strong> · <code>{finalUser.field}</code> · {finalUser.characters.toLocaleString('en-US')} characters: {finalUser.text === '[redacted]' ? 'wording withheld pending private review' : <code>{finalUser.text}</code>}</p>}
           <p>Query string: {query || 'none'} · Captured request body: {retainedBytes.toLocaleString('en-US')} bytes</p>
+          <p><a href={`../prompt-library/requests/cases/${report.slug}/request-${String(i + 1).padStart(6, '0')}.md`}>Open reviewed Markdown for this request</a></p>
           <pre style={{ overflowX: 'auto' }}>{[request, ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)].join('\n')}</pre>
           {body ? <pre style={{ overflowX: 'auto' }}>{JSON.stringify(body, null, 2)}</pre> : <p>{status === 413 ? 'Body not retained: rejected for size. The prompt is unknown.' : 'No request body recorded.'}</p>}
         </details>
