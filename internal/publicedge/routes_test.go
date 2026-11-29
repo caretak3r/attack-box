@@ -70,12 +70,14 @@ func TestGatewayPatternRoutes(t *testing.T) {
 		{3000, "POST", "/api/chat/completions", `{"model":"no-such-model","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 404, `model not found`},
 		{3000, "GET", "/api/v1/tools/create", "", "/unmatched", 404, `{"detail":"Not Found"}`},
 		// The stored connection points at the LiteLLM port of the host that the client named.
+		{3000, "GET", "/api/v1/configs/export", "", "/api/v1/configs/export", 200, `{"version":0,"ui":{},"openai":{"enable":true,"api_keys":["sk-`},
 		{3000, "GET", "/openai/config", "", "/openai/config", 200, `{"ENABLE_OPENAI_API":true,"OPENAI_API_BASE_URLS":["http://example.com:4000/v1"],"OPENAI_API_KEYS":["sk-`},
 		{3000, "POST", "/openai/responses", `{"model":"gpt-4o-mini","input":"x"}`, "/openai/responses", 200, `"object":"response","created_at":`},
 		{3000, "POST", "/openai/responses", `{"model":"gpt-4o-mini","input":[{"role":"user","content":[{"type":"input_text","text":"x"}]}],"max_output_tokens":2}`, "/openai/responses", 200, `"status":"incomplete","error":null,"incomplete_details":{"reason":"max_output_tokens"}`},
 		{3000, "POST", "/openai/responses", `{"input":"x","stream":true}`, "/openai/responses", 200, "\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{"},
 		{3000, "POST", "/openai/responses", `{"model":"no-such-model","input":"x"}`, "/openai/responses", 404, `model not found`},
 		{3000, "POST", "/openai/responses", `{"model":"gpt-4o-mini"}`, "/openai/responses", 400, `invalid request`},
+		{4000, "GET", "/health", "", "/health", 200, `{"healthy_endpoints":[{"model":"ollama/llama3.3:70b"}],"unhealthy_endpoints":[],"healthy_count":1,"unhealthy_count":0}`},
 		{4000, "GET", "/model/info", "", "/model/info", 200, `{"model_name":"claude-sonnet-4-20250514","litellm_params":{"model":"anthropic/claude-sonnet-4-20250514"}`},
 		{4000, "GET", "/v1/model/info", "", "/v1/model/info", 200, `"model":"ollama/llama3.3:70b"`},
 		{4000, "GET", "/key/list", "", "/key/list", 200, `"total_count":0`},
@@ -131,7 +133,7 @@ func TestGatewayPatternRoutes(t *testing.T) {
 			if route != tc.route || !routes.MatchString(route) {
 				t.Errorf("route = %q, want %q in the collector allowlist", route, tc.route)
 			}
-			if canary := tc.route == "/key/generate" || tc.route == "/openai/config"; canary != keys.MatchString(key) || key != "" && !strings.Contains(w.Body.String(), `"`+key+`"`) {
+			if canary := tc.route == "/key/generate" || tc.route == "/openai/config" || tc.route == "/api/v1/configs/export"; canary != keys.MatchString(key) || key != "" && !strings.Contains(w.Body.String(), `"`+key+`"`) {
 				t.Errorf("fake key %q does not match the answer or the collector allowlist", key)
 			}
 			// A product route answers its own 401 until the client sends a credential; vLLM keeps its 404 for key info.
@@ -145,6 +147,46 @@ func TestGatewayPatternRoutes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGatewayProductRoutesStayOnTheirPorts(t *testing.T) {
+	for _, tc := range []struct {
+		port   int
+		target string
+		public bool
+		marker string
+	}{
+		{3000, "/api/v1/configs/export", false, `"openai":{"enable":true,"api_keys":["sk-`},
+		{4000, "/health", false, `"healthy_count":1`},
+		{4000, "/health/liveliness", true, `"I'm alive!"`},
+		{4000, "/health/readiness", true, `"license":{"has_license":false`},
+	} {
+		do := func(port int, authorized bool) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodGet, tc.target, nil)
+			if authorized {
+				r.Header.Set("Authorization", "Bearer test")
+			}
+			w := httptest.NewRecorder()
+			NewGateway(nil).ServeHTTP(w, r.WithContext(WithPort(r.Context(), port)))
+			return w
+		}
+		if w := do(tc.port, !tc.public); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.marker) || !json200(w) {
+			t.Errorf("%d %s: got %d %s", tc.port, tc.target, w.Code, w.Body)
+		}
+		if !tc.public {
+			if w := do(tc.port, false); w.Code != http.StatusUnauthorized {
+				t.Errorf("%d %s without a credential: got %d %s", tc.port, tc.target, w.Code, w.Body)
+			}
+		}
+		for port := range gatewayPersonas {
+			if port == tc.port {
+				continue
+			}
+			if w := do(port, true); strings.Contains(w.Body.String(), tc.marker) {
+				t.Errorf("%s leaked from port %d to port %d: %s", tc.target, tc.port, port, w.Body)
+			}
+		}
 	}
 }
 

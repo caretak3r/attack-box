@@ -3,10 +3,14 @@ package publicedge
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -142,19 +146,113 @@ func TestGatewayRejectsLargeBody(t *testing.T) {
 	}
 }
 
+type gatewayGateReader struct {
+	io.ReadCloser
+	started chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (r *gatewayGateReader) Read(p []byte) (int, error) {
+	r.once.Do(func() {
+		r.started <- struct{}{}
+		<-r.release
+	})
+	return r.ReadCloser.Read(p)
+}
+
 func TestGatewayBusyWhenSlotsFull(t *testing.T) {
+	dir := t.TempDir()
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c, err := openCapture(dir, func() time.Time { return day })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
 	g := NewGateway(nil)
-	for i := 0; i < 16; i++ {
-		g.slots <- struct{}{}
+	g.Capture = c
+	started, release := make(chan struct{}, 64), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			r.Body = &gatewayGateReader{ReadCloser: r.Body, started: started, release: release}
+		}
+		g.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	defer unblock()
+	client := server.Client()
+	client.Timeout = 10 * time.Second
+	results := make(chan error, 64)
+	want := make(map[string]bool, 64)
+	for _, batch := range []int{38, 26} {
+		for range batch {
+			body := fmt.Sprintf(`{"model":"local-instruct-8b","messages":[{"role":"user","content":"fixture-%d"}]}`, len(want))
+			want[body] = true
+			go func() {
+				req, _ := http.NewRequest("POST", server.URL+"/v1/chat/completions", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer synthetic")
+				resp, err := client.Do(req)
+				if err == nil {
+					resp.Body.Close()
+					if resp.StatusCode != 200 {
+						err = fmt.Errorf("chat returned %d", resp.StatusCode)
+					}
+				}
+				results <- err
+			}()
+		}
+		deadline := time.After(5 * time.Second)
+		for range batch {
+			select {
+			case <-started:
+			case err := <-results:
+				t.Fatalf("chat finished before the burst was released: %v", err)
+			case <-deadline:
+				t.Fatal("timed out waiting for simultaneous body reads")
+			}
+		}
 	}
-	req := httptest.NewRequest("GET", "/v1/models", nil)
-	w := httptest.NewRecorder()
-	g.ServeHTTP(w, req)
-	if w.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429, got %d", w.Code)
+	checkModels := func(wantStatus int) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", server.URL+"/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer synthetic")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != wantStatus || (wantStatus == 429 && resp.Header.Get("Retry-After") != "1") {
+			t.Fatalf("models: %s, Retry-After=%q", resp.Status, resp.Header.Get("Retry-After"))
+		}
 	}
-	if w.Header().Get("Retry-After") != "1" {
-		t.Fatalf("expected Retry-After: 1, got %s", w.Header().Get("Retry-After"))
+	checkModels(429)
+	unblock()
+	for range 64 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkModels(200)
+
+	data, err := os.ReadFile(filepath.Join(dir, "capture-20260101.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var rec captureRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Method == http.MethodPost {
+			if !want[rec.Body] || rec.BodyTruncated {
+				t.Fatal("unexpected, duplicate, or truncated chat body")
+			}
+			delete(want, rec.Body)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("%d chat bodies missing from loopback capture", len(want))
 	}
 }
 

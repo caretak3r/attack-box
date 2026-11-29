@@ -176,7 +176,7 @@ func NewGateway(tracer trace.Tracer) *Gateway {
 	if tracer == nil {
 		tracer = noop.NewTracerProvider().Tracer("attackbox.gateway")
 	}
-	return &Gateway{tracer: tracer, slots: make(chan struct{}, 16)}
+	return &Gateway{tracer: tracer, slots: make(chan struct{}, 64)}
 }
 
 // gatewayResolve maps a clean path to a family and a route label built only from allowlisted tokens.

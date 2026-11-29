@@ -87,6 +87,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"DELETE /api/v1/tools/id/{id}/delete":     gatewayFixed(200, gatewayJSON, `true`),
 			"DELETE /api/v1/functions/id/{id}/delete": gatewayFixed(200, gatewayJSON, `true`),
 			"POST /api/v1/functions/id/{id}/toggle":   gatewayOpenWebUIToggle,
+			"GET /api/v1/configs/export":              gatewayOpenWebUIExportConfig,
 			"GET /openai/config":                      gatewayOpenWebUIOpenAIConfig,
 		})},
 	4000: {server: "uvicorn", needKey: true, // LiteLLM proxy
@@ -96,10 +97,11 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/":                  gatewayFixed(200, gatewayHTML, gatewayLiteLLMPage),
 			"/health/liveliness": gatewayFixed(200, gatewayJSON, `"I'm alive!"`),
 			"/health/liveness":   gatewayFixed(200, gatewayJSON, `"I'm alive!"`),
-			"/health/readiness":  gatewayFixed(200, gatewayJSON, `{"status":"healthy","db":"connected","cache":null,"litellm_version":"1.79.1","success_callbacks":[],"use_aiohttp_transport":true}`),
+			"/health/readiness":  gatewayFixed(200, gatewayJSON, `{"status":"healthy","db":"connected","cache":null,"litellm_version":"1.79.1","success_callbacks":[],"use_aiohttp_transport":true,"license":{"has_license":false,"expiration_date":null}}`),
 		},
 		// Management paths that clients request to list models, make keys and submit code.
 		routes: gatewayRoutes(map[string]http.HandlerFunc{
+			"GET /health":         gatewayFixed(200, gatewayJSON, `{"healthy_endpoints":[{"model":"ollama/llama3.3:70b"}],"unhealthy_endpoints":[],"healthy_count":1,"unhealthy_count":0}`),
 			"GET /model/info":     gatewayFixed(200, gatewayJSON, gatewayLiteLLMModels),
 			"GET /v1/model/info":  gatewayFixed(200, gatewayJSON, gatewayLiteLLMModels),
 			"GET /key/list":       gatewayFixed(200, gatewayJSON, `{"keys":[],"total_count":0,"current_page":1,"total_pages":0}`),
@@ -320,10 +322,9 @@ func gatewayLiteLLMKeyInfo(notFound http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// gatewayOpenWebUIOpenAIConfig answers the administrator's connection settings with one LiteLLM proxy on port 4000
-// of the host that the client named. The key has the form of a LiteLLM key and opens nothing. It is fixed for each
-// client and recorded on the span, so a later request that presents it shows who fetched it.
-func gatewayOpenWebUIOpenAIConfig(w http.ResponseWriter, r *http.Request) {
+// gatewayOpenWebUIConnection returns one synthetic LiteLLM connection. Its key opens nothing, is fixed for each
+// client, and is recorded on the span so a later request that presents it shows who fetched it.
+func gatewayOpenWebUIConnection(r *http.Request) (string, string) {
 	sum := gatewayPeerSecret(r, "openwebui")
 	key := "sk-" + base64.RawURLEncoding.EncodeToString(sum[:16])
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("attackbox.canary.key", key))
@@ -331,11 +332,22 @@ func gatewayOpenWebUIOpenAIConfig(w http.ResponseWriter, r *http.Request) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	base := "http://litellm:4000/v1" // the service name in a Compose file
+	base := "http://litellm:4000/v1"
 	if host != "" && !strings.Contains(host, ":") && gatewayHost(host) {
 		base = "http://" + host + ":4000/v1"
 	}
+	return base, key
+}
+
+func gatewayOpenWebUIOpenAIConfig(w http.ResponseWriter, r *http.Request) {
+	base, key := gatewayOpenWebUIConnection(r)
 	gatewayReply(w, 200, gatewayJSON, `{"ENABLE_OPENAI_API":true,"OPENAI_API_BASE_URLS":["`+base+`"],"OPENAI_API_KEYS":["`+key+`"],"OPENAI_API_CONFIGS":{}}`)
+}
+
+// gatewayOpenWebUIExportConfig returns a synthetic persistent configuration, never the gateway's configuration.
+func gatewayOpenWebUIExportConfig(w http.ResponseWriter, r *http.Request) {
+	base, key := gatewayOpenWebUIConnection(r)
+	gatewayReply(w, 200, gatewayJSON, `{"version":0,"ui":{},"openai":{"enable":true,"api_keys":["`+key+`"],"api_base_urls":["`+base+`"],"api_configs":{}}}`)
 }
 
 func gatewayComfyQueue(w http.ResponseWriter, _ *http.Request) {
