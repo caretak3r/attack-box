@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>AttackBox archive history</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>AttackBox archive history</h1>
+  <nav aria-label="Console"><a href="/">Live dashboard</a></nav>
+</header>
+
+<main>
+  <p class="hint">Read the Mac archive one UTC day at a time. Select a peer to follow its requests across dates. An address or User-Agent does not identify a person.</p>
+  <p class="hint">This view does not contact the host or export raw records. The archive has request captures, not response bodies.</p>
+  {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+
+  {{if .Ready}}
+  <form class="controls" action="/history" method="get" aria-label="History filters">
+    <label>Date
+      <select name="day">
+        {{range .Dates}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}
+      </select>
+    </label>
+    <label>Traffic
+      <select name="who">
+        <option value="outside"{{if eq .Who "outside"}} selected{{end}}>Outside</option>
+        <option value="own"{{if eq .Who "own"}} selected{{end}}>Own and test</option>
+        <option value="all"{{if eq .Who "all"}} selected{{end}}>All</option>
+      </select>
+    </label>
+    <label>Prompt
+      <select name="prompt">
+        <option value="any"{{if eq .Prompt "any"}} selected{{end}}>Any</option>
+        <option value="yes"{{if eq .Prompt "yes"}} selected{{end}}>Present</option>
+        <option value="no"{{if eq .Prompt "no"}} selected{{end}}>Absent</option>
+      </select>
+    </label>
+    <label>Exact peer <input type="search" name="peer" value="{{.Peer}}" autocomplete="off" spellcheck="false"></label>
+    <label>Exact route <input type="search" name="route" value="{{.Route}}" autocomplete="off" spellcheck="false"></label>
+    <label>Exact user-agent <input type="search" name="agent" value="{{.Agent}}" autocomplete="off" spellcheck="false"></label>
+    <button type="submit">Apply</button>
+  </form>
+
+  <nav class="who" aria-label="Capture dates">
+    {{if .OlderURL}}<a href="{{.OlderURL}}">Older: {{.OlderDay}}</a>{{end}}
+    <strong>{{.Day}} UTC</strong>
+    {{if .NewerURL}}<a href="{{.NewerURL}}">Newer: {{.NewerDay}}</a>{{end}}
+  </nav>
+
+  <p class="hint">{{.Total}} matching physical records in <code>{{.File}}</code>. Page {{.Page}} of {{.Pages}}. Times are UTC; equal timestamps keep physical line order.</p>
+  {{if .Partial}}<p class="notice" role="status">Partial view: {{.Notice}} {{.Skipped}} line(s) were not represented.</p>{{end}}
+
+  <section aria-labelledby="records-title">
+    <h2 id="records-title">Requests</h2>
+    {{if .NoMatches}}
+      <p class="empty">No records match these exact filters.</p>
+    {{else}}
+    <div class="scroll tall">
+      <table>
+        <thead><tr><th>UTC time</th><th>Line</th><th>Peer</th><th>Port</th><th>Method</th><th>Route</th><th>Status</th><th>Origin</th><th>User-agent</th><th>Prompt</th></tr></thead>
+        <tbody>
+        {{range .Records}}
+          <tr{{if .Selected}} class="selected"{{end}}>
+            <td><a class="link" href="{{.URL}}">{{.TimeText}}</a></td>
+            <td class="num">{{.Line}}</td>
+            <td class="mono">{{if .PeerURL}}<a class="link" href="{{.PeerURL}}">{{.Peer}}</a>{{else}}{{.Peer}}{{end}}</td>
+            <td class="num">{{.Port}}</td>
+            <td>{{.Method}}</td>
+            <td class="wide mono">{{.Route}}</td>
+            <td class="num">{{.Status}}</td>
+            <td>{{.Origin}}</td>
+            <td class="ua">{{if .Agent}}{{.Agent}}{{else}}Not recorded{{end}}</td>
+            <td>{{if .HasPrompt}}present{{else}}absent{{end}}</td>
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+  </section>
+
+  <nav class="who" aria-label="Record pages">
+    {{if .PrevURL}}<a href="{{.PrevURL}}">Previous page</a>{{end}}
+    <span>Page {{.Page}} of {{.Pages}}</span>
+    {{if .NextURL}}<a href="{{.NextURL}}">Next page</a>{{end}}
+  </nav>
+
+  {{with .Detail}}
+  <section id="record" aria-labelledby="record-title">
+    <h2 id="record-title">Audit record {{.Line}}</h2>
+    <nav class="who" aria-label="Requests in this selection">
+      {{if .PrevURL}}<a href="{{.PrevURL}}">Previous request</a>{{end}}
+      {{if .NextURL}}<a href="{{.NextURL}}">Next request</a>{{end}}
+    </nav>
+    <p class="hint">Archive provenance identifies a filename and physical line, not cryptographic proof. The full original remains unchanged in the local archive file.</p>
+    <div class="scroll">
+      <table>
+        <tbody>
+          <tr><th scope="row">Provenance</th><td class="wide"><code>{{.File}}:{{.Line}}</code></td></tr>
+          <tr><th scope="row">UTC time</th><td>{{.Time}}</td></tr>
+          <tr><th scope="row">Observed peer</th><td class="wide mono">{{.Peer}}</td></tr>
+          <tr><th scope="row">Observed user-agent</th><td class="wide mono">{{if .Agent}}{{.Agent}}{{else}}Not recorded{{end}}</td></tr>
+          <tr><th scope="row">Origin</th><td>{{.Origin}}</td></tr>
+          <tr><th scope="row">Request</th><td>{{.Method}} {{.Route}} on port {{.Port}}</td></tr>
+          <tr><th scope="row">Status</th><td>{{.Status}}</td></tr>
+          <tr><th scope="row">Probe class</th><td>{{.Probe}}</td></tr>
+          <tr><th scope="row">Query string</th><td>{{if .QueryPresent}}Present, value withheld{{else}}None recorded{{end}}</td></tr>
+          <tr><th scope="row">Body bytes</th><td>{{.RetainedBytes}} retained · {{.ObservedBytes}} observed</td></tr>
+          <tr><th scope="row">Body truncation</th><td>{{if .BodyTruncated}}yes{{else}}no{{end}}</td></tr>
+          <tr><th scope="row">Body</th><td class="wide">{{.BodyState}}</td></tr>
+          <tr><th scope="row">Prompt marker</th><td class="wide">{{.PromptState}}{{if .PromptChars}} {{.PromptChars}} characters.{{end}}</td></tr>
+          <tr><th scope="row">Model field</th><td>{{.ModelState}}</td></tr>
+          <tr><th scope="row">Streaming</th><td>{{.StreamState}}</td></tr>
+          <tr><th scope="row">Tools field</th><td>{{.ToolsState}}</td></tr>
+          <tr><th scope="row">System message</th><td>{{.SystemMsgState}}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>Prompt wording</h3>
+    <p class="hint">{{.WordingState}}</p>
+    {{if .Wording}}<p class="mono">{{.Wording}}</p>{{end}}
+  </section>
+  {{end}}
+  {{end}}
+</main>
+</body>
+</html>
