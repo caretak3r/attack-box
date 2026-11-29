@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,47 +38,73 @@ const (
 	feedSize           = 300
 	flowSize           = 10
 	timelineBuckets    = 60
+	maxLiteLLMChains   = 50
+	maxLiteLLMRequests = 12
+	maxLiteLLMModels   = 10
 	flowOtherSources   = "__other_sources__"
 	flowOtherEndpoints = "__other_endpoints__"
 )
 
 type event struct {
-	Time          time.Time   `json:"time"`
-	Seq           uint64      `json:"seq"`
-	Kind          string      `json:"kind"`
-	Source        string      `json:"source"`
-	Origin        string      `json:"origin"`
-	IP            string      `json:"ip"`
-	Port          int         `json:"port"`
-	Route         string      `json:"route"`
-	Method        string      `json:"method"`
-	Target        string      `json:"target"`
-	Host          string      `json:"host,omitempty"`
-	UserAgent     string      `json:"user_agent"`
-	Status        int         `json:"status"`
-	Probe         string      `json:"probe"`
-	Proto         string      `json:"proto,omitempty"`
-	Headers       [][2]string `json:"headers,omitempty"`
-	SNI           string      `json:"sni,omitempty"`
-	Outcome       string      `json:"outcome,omitempty"`
-	ContentType   string      `json:"content_type,omitempty"`
-	Model         string      `json:"model,omitempty"`
-	Stream        bool        `json:"stream,omitempty"`
-	Tools         string      `json:"tools,omitempty"`
-	SystemMsg     bool        `json:"system_msg,omitempty"`
-	MCPMethod     string      `json:"mcp_method,omitempty"`
-	CanaryKey     string      `json:"canary_key,omitempty"`
-	Credential    string      `json:"credential,omitempty"`
-	BodyBytes     int64       `json:"body_bytes"`
-	BodySHA256    string      `json:"body_sha256,omitempty"`
-	BodyTruncated bool        `json:"body_truncated,omitempty"`
-	RuleName      string      `json:"rule_name,omitempty"`
-	Priority      string      `json:"priority,omitempty"`
-	BlockType     string      `json:"block_type,omitempty"`
-	Body          string      `json:"body,omitempty"`
-	Preview       string      `json:"preview"`
-	HasPrompt     bool        `json:"has_prompt"`
-	spanMerged    bool
+	Time              time.Time   `json:"time"`
+	Seq               uint64      `json:"seq"`
+	Kind              string      `json:"kind"`
+	Source            string      `json:"source"`
+	Origin            string      `json:"origin"`
+	IP                string      `json:"ip"`
+	Port              int         `json:"port"`
+	Route             string      `json:"route"`
+	Method            string      `json:"method"`
+	Target            string      `json:"target"`
+	Host              string      `json:"host,omitempty"`
+	UserAgent         string      `json:"user_agent"`
+	Status            int         `json:"status"`
+	Probe             string      `json:"probe"`
+	Proto             string      `json:"proto,omitempty"`
+	Headers           [][2]string `json:"headers,omitempty"`
+	SNI               string      `json:"sni,omitempty"`
+	Outcome           string      `json:"outcome,omitempty"`
+	ContentType       string      `json:"content_type,omitempty"`
+	Model             string      `json:"model,omitempty"`
+	Stream            bool        `json:"stream,omitempty"`
+	Tools             string      `json:"tools,omitempty"`
+	DeclaresTools     bool        `json:"declares_tools,omitempty"`
+	CherryStudioClaim bool        `json:"cherry_studio_claim,omitempty"`
+	ForwardingHeader  bool        `json:"forwarding_header,omitempty"`
+	SystemMsg         bool        `json:"system_msg,omitempty"`
+	MCPMethod         string      `json:"mcp_method,omitempty"`
+	CanaryKey         string      `json:"canary_key,omitempty"`
+	Credential        string      `json:"credential,omitempty"`
+	BodyBytes         int64       `json:"body_bytes"`
+	BodySHA256        string      `json:"body_sha256,omitempty"`
+	BodyTruncated     bool        `json:"body_truncated,omitempty"`
+	RuleName          string      `json:"rule_name,omitempty"`
+	Priority          string      `json:"priority,omitempty"`
+	BlockType         string      `json:"block_type,omitempty"`
+	Body              string      `json:"body,omitempty"`
+	Preview           string      `json:"preview"`
+	HasPrompt         bool        `json:"has_prompt"`
+	spanMerged        bool
+}
+
+type liteLLMRequest struct {
+	Time   string `json:"time"`
+	Seq    uint64 `json:"seq"`
+	Route  string `json:"route"`
+	Model  string `json:"model,omitempty"`
+	Status int    `json:"status"`
+}
+
+type liteLLMChain struct {
+	IP                       string           `json:"ip"`
+	Own                      bool             `json:"own"`
+	RequestCount             int              `json:"request_count"`
+	Models                   []string         `json:"models"`
+	RecentRequests           []liteLLMRequest `json:"recent_requests"`
+	CherryStudioClaims       int              `json:"cherry_studio_claims"`
+	ForwardingHeaderRequests int              `json:"forwarding_header_requests"`
+	ToolDeclarations         int              `json:"tool_declarations"`
+	Last                     string           `json:"last"`
 }
 
 func parseCapture(line []byte, port int) (event, bool) {
@@ -134,6 +161,14 @@ func parseCapture(line []byte, port int) (event, bool) {
 		Proto:         raw.Proto,
 		Headers:       raw.Headers,
 	}
+	for _, header := range raw.Headers {
+		switch {
+		case strings.EqualFold(header[0], "X-Title") && header[1] == "Cherry Studio":
+			e.CherryStudioClaim = true
+		case strings.EqualFold(header[0], "Forwarded"), strings.EqualFold(header[0], "X-Forwarded-For"), strings.EqualFold(header[0], "X-Real-IP"):
+			e.ForwardingHeader = true
+		}
+	}
 	if raw.Body != "" {
 		var obj map[string]any
 		preview := raw.Body
@@ -148,19 +183,17 @@ func parseCapture(line []byte, port int) (event, bool) {
 			if tools, ok := obj["tools"].([]any); ok {
 				var names []string
 				for _, tool := range tools {
-					if tm, ok := tool.(map[string]any); ok {
+					if tm, ok := tool.(map[string]any); ok && len(tm) > 0 {
+						e.DeclaresTools = true
 						if fn, ok := tm["function"].(map[string]any); ok {
-							if name, ok := fn["name"].(string); ok {
-								names = append(names, name)
-							}
-						} else if name, ok := tm["name"].(string); ok {
+							tm = fn
+						}
+						if name, ok := tm["name"].(string); ok {
 							names = append(names, name)
 						}
 					}
 				}
-				if len(names) > 0 {
-					e.Tools = strings.Join(names, ",")
-				}
+				e.Tools = strings.Join(names, ",")
 			}
 			if messages, ok := obj["messages"].([]any); ok {
 				for _, message := range messages {
@@ -596,6 +629,7 @@ type viewState struct {
 	Flow            map[string]any            `json:"flow"`
 	Feed            []event                   `json:"feed"`
 	AIActivity      []map[string]any          `json:"ai_activity"`
+	LiteLLMChains   []liteLLMChain            `json:"litellm_chains"`
 	Chains          []map[string]any          `json:"chains"`
 	HostSecurity    map[string]any            `json:"host_security"`
 	TestEnv         map[string]any            `json:"test_env"`
@@ -914,6 +948,7 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		cd.add(e)
 	}
 	chains := cd.report()
+	liteLLMChains := buildLiteLLMChains(filtered)
 	falcoRules := make(map[string]int)
 	falcoPrios := make(map[string]int)
 	egressBlocks := make(map[string]int)
@@ -969,11 +1004,70 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		Flow:            flow,
 		Feed:            feed,
 		AIActivity:      aiActivity,
+		LiteLLMChains:   liteLLMChains,
 		Chains:          chains,
 		HostSecurity:    hostSec,
 		TestEnv:         testEnv,
 		SourcesStatus:   status.get(),
 	}
+}
+
+func buildLiteLLMChains(events []event) []liteLLMChain {
+	chains := make([]liteLLMChain, 0)
+	indexes := make(map[string]int)
+	var chats []*event
+	for i := range events {
+		e := &events[i]
+		if e.Source == "capture" && e.Kind == "request" && e.Port == 4000 && e.IP != "" && e.Method == http.MethodPost &&
+			(strings.HasSuffix(e.Route, "/chat/completions") || strings.HasSuffix(e.Route, "/messages")) {
+			chats = append(chats, e)
+		}
+	}
+	slices.SortStableFunc(chats, func(a, b *event) int { return b.Time.Compare(a.Time) })
+	for _, e := range chats {
+		i, ok := indexes[e.IP]
+		if !ok {
+			if len(chains) == maxLiteLLMChains {
+				continue
+			}
+			i = len(chains)
+			indexes[e.IP] = i
+			chains = append(chains, liteLLMChain{
+				IP:             e.IP,
+				Models:         []string{},
+				RecentRequests: []liteLLMRequest{},
+				Last:           e.Time.UTC().Format(time.RFC3339),
+			})
+		}
+		chain := &chains[i]
+		chain.RequestCount++
+		chain.Own = chain.Own || e.Origin == "test"
+		if e.CherryStudioClaim {
+			chain.CherryStudioClaims++
+		}
+		if e.ForwardingHeader {
+			chain.ForwardingHeaderRequests++
+		}
+		if e.DeclaresTools {
+			chain.ToolDeclarations++
+		}
+		if e.Model != "" && len(chain.Models) < maxLiteLLMModels && !slices.Contains(chain.Models, e.Model) {
+			chain.Models = append(chain.Models, e.Model)
+		}
+		if len(chain.RecentRequests) < maxLiteLLMRequests {
+			chain.RecentRequests = append(chain.RecentRequests, liteLLMRequest{
+				Time:   e.Time.UTC().Format(time.RFC3339),
+				Seq:    e.Seq,
+				Route:  e.Route,
+				Model:  e.Model,
+				Status: e.Status,
+			})
+		}
+	}
+	for i := range chains {
+		sort.Strings(chains[i].Models)
+	}
+	return chains
 }
 
 type chainDetector struct {

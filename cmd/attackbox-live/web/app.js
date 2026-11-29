@@ -402,7 +402,10 @@ async function openDetail(seq, opener) {
   fact('Content type', e.content_type);
   fact('Model', e.model);
   fact('Stream', e.stream ? 'yes' : '');
-  fact('Tools', e.tools);
+  fact('Tool declaration', e.declares_tools ? 'declares tools' : '');
+  fact('Declared tool names', e.tools);
+  fact('Client claim', e.cherry_studio_claim ? 'client claims Cherry Studio' : '');
+  fact('Forwarding header', e.forwarding_header ? 'forwarding header present' : '');
   fact('System message', e.system_msg ? 'yes' : '');
   fact('MCP method', e.mcp_method);
   fact('Canary key', e.canary_key);
@@ -457,8 +460,35 @@ function renderAIActivity(v) {
     const uas = r.user_agents.join(', ') || '—';
     return row([[btn], [count(r.chat), 'num'], [count(r.gen), 'num'], [models, 'wide'], [tools, 'wide'], [flags.join(', ')], [uas, 'ua']]);
   });
-  table('ai-activity', [['Source IP'], ['Chat', 'num'], ['Generation', 'num'], ['Models', 'wide'], ['Tools', 'wide'], ['Flags'], ['User-agents']],
+  table('ai-activity', [['Source IP'], ['Chat', 'num'], ['Generation', 'num'], ['Models', 'wide'], ['Declared tools', 'wide'], ['Flags'], ['User-agents']],
     rows.length ? rows : [emptyRow('No AI activity in this selection.', 7)]);
+}
+
+function renderLiteLLMChains(v) {
+  if (!changed('litellm-chains', v.litellm_chains)) return;
+  const rows = v.litellm_chains.map((c) => {
+    const recent = el('ol', 'chat-requests');
+    recent.setAttribute('aria-label', 'Newest captured chat requests');
+    for (const request of c.recent_requests) {
+      const item = el('li');
+      const open = el('button', 'link', clock(request.time));
+      open.type = 'button';
+      open.title = `${request.time} · Open captured request`;
+      open.addEventListener('click', () => openDetail(request.seq, open));
+      const details = [request.route, request.model, request.status ? String(request.status) : ''].filter(Boolean).join(' · ');
+      item.append(open, document.createTextNode(details ? ` · ${details}` : ''));
+      recent.append(item);
+    }
+    const labels = [];
+    if (c.cherry_studio_claims) labels.push(`client claims Cherry Studio (${count(c.cherry_studio_claims)})`);
+    if (c.forwarding_header_requests) labels.push(`forwarding header present (${count(c.forwarding_header_requests)})`);
+    if (c.tool_declarations) labels.push(`declares tools (${count(c.tool_declarations)})`);
+    return row([[ipButton(c.ip, c.own)], [count(c.request_count), 'num'], [c.models.join(', ') || '—', 'wide'],
+      [recent, 'wide'], [labels.join(', ') || '—', 'wide'], [clock(c.last)]]);
+  });
+  table('litellm-chains',
+    [['TCP peer'], ['Chat requests', 'num'], ['Models', 'wide'], ['Newest requests', 'wide'], ['Request labels', 'wide'], ['Last seen']],
+    rows.length ? rows : [emptyRow('No LiteLLM chat requests in this selection.', 6)]);
 }
 
 function renderChains(v) {
@@ -524,6 +554,7 @@ async function tick(force) {
     try { renderPorts(v); } catch (e) { console.error('renderPorts:', e); }
     try { renderTables(v); } catch (e) { console.error('renderTables:', e); }
     try { renderAIActivity(v); } catch (e) { console.error('renderAIActivity:', e); }
+    try { renderLiteLLMChains(v); } catch (e) { console.error('renderLiteLLMChains:', e); }
     try { renderChains(v); } catch (e) { console.error('renderChains:', e); }
     try { renderHostSecurity(v); } catch (e) { console.error('renderHostSecurity:', e); }
     try { renderTestEnv(v); } catch (e) { console.error('renderTestEnv:', e); }

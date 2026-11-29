@@ -166,6 +166,8 @@ tbody tr.selected { background: color-mix(in oklch, var(--accent) 18%, var(--sur
 .pre { color: var(--connection); }
 .method { color: var(--muted); margin-right: 6px; }
 .preview { color: var(--muted); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.chat-requests { margin: 0; padding-left: 20px; white-space: normal; }
+.chat-requests li + li { margin-top: 3px; }
 
 .detail {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 3;

@@ -583,6 +583,90 @@ func TestToolsExtraction(t *testing.T) {
 	}
 }
 
+func TestCaptureChatSignals(t *testing.T) {
+	line := `{"time":"2024-11-22T10:00:00Z","peer":"203.0.113.1","port":4000,"method":"POST","target":"/v1/chat/completions","route":"/v1/chat/completions","status":200,"headers":[["x-title","Cherry Studio"],["X-Real-IP","198.51.100.9"]],"body":"{\"tools\":[{\"type\":\"function\"}]}"}`
+	e, ok := parseCapture([]byte(line), 443)
+	if !ok {
+		t.Fatal("parse failed")
+	}
+	if !e.CherryStudioClaim || !e.ForwardingHeader || !e.DeclaresTools {
+		t.Errorf("signals = cherry:%t forwarding:%t tools:%t, want all true", e.CherryStudioClaim, e.ForwardingHeader, e.DeclaresTools)
+	}
+
+	nearMiss := `{"time":"2024-11-22T10:00:01Z","peer":"203.0.113.1","port":4000,"headers":[["X-Title","cherry studio"]],"body":"{\"tools\":[]}"}`
+	e, ok = parseCapture([]byte(nearMiss), 443)
+	if !ok {
+		t.Fatal("near-miss parse failed")
+	}
+	if e.CherryStudioClaim || e.ForwardingHeader || e.DeclaresTools {
+		t.Errorf("near-miss signals = cherry:%t forwarding:%t tools:%t, want all false", e.CherryStudioClaim, e.ForwardingHeader, e.DeclaresTools)
+	}
+}
+
+func TestLiteLLMChatChainsUseCapturePeerAndStayBounded(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	st := newStore(1000)
+	for i := range maxLiteLLMRequests + 2 {
+		st.add(event{
+			Time: now.Add(time.Duration(i) * time.Second), Kind: "request", Source: "capture",
+			IP: "203.0.113.1", Port: 4000, Method: "POST", Route: "/v1/chat/completions", Status: 200,
+			Model:             "model-a",
+			CherryStudioClaim: i == 0, ForwardingHeader: i == 0, DeclaresTools: i == 0,
+		})
+	}
+	st.add(event{
+		Time: now.Add(20 * time.Second), Kind: "request", Source: "capture",
+		IP: "203.0.113.2", Port: 4000, Method: "POST", Route: "/anthropic/v1/messages", Status: 200, Model: "model-b",
+	})
+	st.add(event{
+		Time: now.Add(21 * time.Second), Kind: "request", Source: "otel",
+		IP: "198.51.100.8", Port: 4000, Method: "POST", Route: "/v1/chat/completions", ForwardingHeader: true,
+	})
+	st.add(event{
+		Time: now.Add(22 * time.Second), Kind: "request", Source: "capture",
+		IP: "203.0.113.3", Port: 443, Method: "POST", Route: "/v1/chat/completions",
+	})
+
+	v := st.state(now.Add(time.Minute), time.Hour, "all", "", "", "", 0, []int{4000}, &sourceStatus{})
+	if len(v.LiteLLMChains) != 2 {
+		t.Fatalf("LiteLLM chains = %d, want 2: %#v", len(v.LiteLLMChains), v.LiteLLMChains)
+	}
+	var chain *liteLLMChain
+	for i := range v.LiteLLMChains {
+		if v.LiteLLMChains[i].IP == "203.0.113.1" {
+			chain = &v.LiteLLMChains[i]
+		}
+		if v.LiteLLMChains[i].IP == "198.51.100.8" {
+			t.Error("forwarded or OTLP address became a LiteLLM chain")
+		}
+	}
+	if chain == nil {
+		t.Fatal("TCP peer chain missing")
+	}
+	if chain.RequestCount != maxLiteLLMRequests+2 || len(chain.RecentRequests) != maxLiteLLMRequests {
+		t.Errorf("chain requests = %d total, %d retained; want %d total, %d retained",
+			chain.RequestCount, len(chain.RecentRequests), maxLiteLLMRequests+2, maxLiteLLMRequests)
+	}
+	if chain.CherryStudioClaims != 1 || chain.ForwardingHeaderRequests != 1 || chain.ToolDeclarations != 1 {
+		t.Errorf("chain labels = cherry:%d forwarding:%d tools:%d, want 1 each",
+			chain.CherryStudioClaims, chain.ForwardingHeaderRequests, chain.ToolDeclarations)
+	}
+	if got := chain.RecentRequests[0].Time; got != now.Add((maxLiteLLMRequests+1)*time.Second).Format(time.RFC3339) {
+		t.Errorf("newest request time = %q", got)
+	}
+
+	manyPeers := make([]event, maxLiteLLMChains+1)
+	for i := range manyPeers {
+		manyPeers[i] = event{
+			Time: now, Kind: "request", Source: "capture", IP: fmt.Sprintf("192.0.2.%d", i+1),
+			Port: 4000, Method: "POST", Route: "/v1/chat/completions",
+		}
+	}
+	if got := len(buildLiteLLMChains(manyPeers)); got != maxLiteLLMChains {
+		t.Errorf("bounded LiteLLM chains = %d, want %d", got, maxLiteLLMChains)
+	}
+}
+
 func TestSystemMessageDetection(t *testing.T) {
 	line := `{"time":"2024-11-22T10:00:00Z","peer":"203.0.113.1","method":"POST","target":"/v1/chat/completions","route":"/v1/chat/completions","status":200,"body":"{\"messages\":[{\"role\":\"system\",\"content\":\"You are helpful\"}]}"}`
 	e, ok := parseCapture([]byte(line), 443)
@@ -865,39 +949,42 @@ func TestRequestCorrelationKeepsCaptureInEitherOrder(t *testing.T) {
 func TestEventJSONFieldNames(t *testing.T) {
 	// Lock in the json field names that app.js reads
 	e := event{
-		Time:          time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC),
-		Seq:           1,
-		Kind:          "request",
-		Source:        "capture",
-		Origin:        "internet",
-		IP:            "192.0.2.1",
-		Port:          443,
-		Route:         "/api/test",
-		Method:        "POST",
-		Target:        "/api/test",
-		Host:          "example.test",
-		UserAgent:     "test-agent",
-		Status:        200,
-		Probe:         "test-probe",
-		Proto:         "HTTP/1.1",
-		Headers:       [][2]string{{"Content-Type", "application/json"}},
-		SNI:           "example.test",
-		Outcome:       "success",
-		ContentType:   "application/json",
-		Model:         "gpt-4",
-		Stream:        true,
-		Tools:         "tool1,tool2",
-		SystemMsg:     true,
-		MCPMethod:     "initialize",
-		CanaryKey:     "canary",
-		Credential:    "credential",
-		BodyBytes:     100,
-		BodySHA256:    strings.Repeat("0", 64),
-		BodyTruncated: true,
-		RuleName:      "test-rule",
-		Priority:      "high",
-		BlockType:     "egress",
-		Body:          `{"model":"gpt-4"}`,
+		Time:              time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC),
+		Seq:               1,
+		Kind:              "request",
+		Source:            "capture",
+		Origin:            "internet",
+		IP:                "192.0.2.1",
+		Port:              443,
+		Route:             "/api/test",
+		Method:            "POST",
+		Target:            "/api/test",
+		Host:              "example.test",
+		UserAgent:         "test-agent",
+		Status:            200,
+		Probe:             "test-probe",
+		Proto:             "HTTP/1.1",
+		Headers:           [][2]string{{"Content-Type", "application/json"}},
+		SNI:               "example.test",
+		Outcome:           "success",
+		ContentType:       "application/json",
+		Model:             "gpt-4",
+		Stream:            true,
+		Tools:             "tool1,tool2",
+		DeclaresTools:     true,
+		CherryStudioClaim: true,
+		ForwardingHeader:  true,
+		SystemMsg:         true,
+		MCPMethod:         "initialize",
+		CanaryKey:         "canary",
+		Credential:        "credential",
+		BodyBytes:         100,
+		BodySHA256:        strings.Repeat("0", 64),
+		BodyTruncated:     true,
+		RuleName:          "test-rule",
+		Priority:          "high",
+		BlockType:         "egress",
+		Body:              `{"model":"gpt-4"}`,
 	}
 	data, err := json.Marshal(e)
 	if err != nil {
@@ -912,8 +999,9 @@ func TestEventJSONFieldNames(t *testing.T) {
 		"time", "seq", "kind", "source", "origin", "ip", "port", "route",
 		"method", "target", "host", "user_agent", "status", "probe", "proto",
 		"headers", "sni", "outcome", "content_type", "model", "stream", "tools",
-		"system_msg", "mcp_method", "canary_key", "credential", "body_bytes",
-		"body_sha256", "body_truncated", "rule_name", "priority", "block_type", "body", "preview", "has_prompt",
+		"declares_tools", "cherry_studio_claim", "forwarding_header", "system_msg",
+		"mcp_method", "canary_key", "credential", "body_bytes", "body_sha256",
+		"body_truncated", "rule_name", "priority", "block_type", "body", "preview", "has_prompt",
 	}
 	for _, field := range required {
 		if _, ok := m[field]; !ok {
@@ -941,10 +1029,11 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 		st.add(e)
 	}
 	add(event{
-		Kind: "request", Source: "capture", IP: "192.0.2.1", Port: 443,
+		Kind: "request", Source: "capture", IP: "192.0.2.1", Port: 4000,
 		Route: "/v1/chat/completions", Method: "POST", Target: "/v1/chat/completions",
 		UserAgent: "test-agent", Status: 200, Probe: "chat", Model: "deepseek-r1:8b",
-		Stream: true, Tools: "func1,func2", BodyBytes: 54,
+		Stream: true, Tools: "func1,func2", DeclaresTools: true, CherryStudioClaim: true,
+		ForwardingHeader: true, BodyBytes: 54,
 		Body: `{"messages":[{"role":"user","content":"test"}]}`,
 	})
 	for i, route := range []string{"/api/v1/auths/signup", "/api/v1/tools/create", "/api/v1/tools/id/x/delete"} {
@@ -1021,8 +1110,8 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 
 	requireFields("state", state,
 		"now", "since", "internet_events", "test_events", "internet_sources", "test_sources",
-		"sources", "endpoints", "ports", "timeline", "flow", "feed", "ai_activity", "chains",
-		"host_security", "test_env", "sources_status",
+		"sources", "endpoints", "ports", "timeline", "flow", "feed", "ai_activity",
+		"litellm_chains", "chains", "host_security", "test_env", "sources_status",
 	)
 	if state["internet_events"] != float64(8) || state["test_events"] != float64(1) {
 		t.Errorf("totals = internet %v, test %v; want 8, 1", state["internet_events"], state["test_events"])
@@ -1076,6 +1165,13 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 	requireFields("ai activity", activity,
 		"ip", "chat", "gen", "models", "tools", "has_system", "has_stream", "user_agents",
 	)
+	liteLLM := asObject("LiteLLM chain", asArray("litellm_chains", state["litellm_chains"])[0])
+	requireFields("LiteLLM chain", liteLLM,
+		"ip", "own", "request_count", "models", "recent_requests", "cherry_studio_claims",
+		"forwarding_header_requests", "tool_declarations", "last",
+	)
+	liteLLMRequest := asObject("LiteLLM recent request", asArray("recent_requests", liteLLM["recent_requests"])[0])
+	requireFields("LiteLLM recent request", liteLLMRequest, "time", "seq", "route", "status")
 	for i, value := range asArray("chains", state["chains"]) {
 		chain := asObject(fmt.Sprintf("chain %d", i), value)
 		requireFields("chain", chain, "ip", "chain", "steps", "complete")

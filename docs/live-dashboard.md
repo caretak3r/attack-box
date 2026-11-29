@@ -43,18 +43,23 @@ The dashboard reads the capture and evidence files with `tail -F`, with one SSH 
 
 The source address is the TCP peer of the connection. The gateway ignores forwarded-address headers, because a client can set them to any value.
 
+The LiteLLM chat view uses only the local capture records. It does not use OTLP data or add a data transport.
+
 ## Security views
 
 The dashboard shows views built for the project's purpose:
 
 | View | Fields |
 |---|---|
-| AI agent activity | One row per source address: chat and generation request counts, models asked, client tool names (at most 10, shown as text), system-message flag, stream flag, user-agents. |
+| AI agent activity | One row per source address: chat and generation request counts, models, declared tool names (at most 10), system-message flag, stream flag, and user-agents. |
+| LiteLLM chat chains | One row per TCP peer with chat requests on port 4000. The row shows the total request count, at most 10 models, and the newest 12 requests. The page shows at most 50 peer rows. |
 | Exploit chains | One row per source address and chain kind, newest activity first: the steps reached in time order, with a time for each step, and complete or partial status. Open WebUI steps: signup, tool or function create, function toggle, chat on port 3000 after a create (Open WebUI serves a stored pipe function as a model), delete. MCP steps: initialize, tools/list, tools/call. |
 | Host security | Falco rule names and priority counts, egress blocks split into reply-direction noise from published ports and container-initiated connections. |
 | Test environment | Counts of own or test traffic and private-bait events, kept separate from internet data. |
 
 Chains that the data cannot support are not shown. The MCP method comes from the OTLP `attackbox.mcp.method` attribute.
+
+The LiteLLM labels show only captured request facts. `client claims Cherry Studio` requires an exact `X-Title: Cherry Studio` value. `forwarding header present` means the request included `Forwarded`, `X-Forwarded-For`, or `X-Real-IP`. Its value is not the peer address. `declares tools` means the request listed at least one nonempty tool object. It does not mean a tool ran.
 
 ## Data origin
 
@@ -76,6 +81,7 @@ The page shows internet data by default. Select **Test** or **Both** to see your
 | Listener ports | Shows traffic on each configured listener port with request count, pre-HTTP connection count, source count, and last seen time. Select a port to see only its traffic. |
 | Sources to endpoints | Shows which source addresses reached which port and endpoint. Line width shows the event count. Select a source or an endpoint to see only its traffic. |
 | Sources and Endpoints tables | Show the same data as text, with counts, the last time seen, and the most used user-agent. |
+| LiteLLM chat chains | Groups captured chat requests on port 4000 by the TCP peer. Select a request time to open its captured event. |
 | Requests and connections | Shows the newest 300 events in the selection. **Prompt in body** highlights timestamps with captured user input. Select a marked time for the user prompt preview and full request. A POST, a generic body preview, or a route label alone does not earn a marker. |
 
 Select **Pause** to stop the refresh while you read.
@@ -105,3 +111,4 @@ Select **Pause** to stop the refresh while you read.
 - The text filter does not search headers.
 - Three SSH sessions stay open while the dashboard runs, one for each source.
 - The dashboard has no geographic lookup. It does not send source addresses to a lookup service.
+- The LiteLLM chat view keeps the newest 12 request summaries for each peer and shows at most 50 peers. Counts include all matching events in the selection.
