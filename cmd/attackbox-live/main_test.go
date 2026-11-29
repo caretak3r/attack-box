@@ -166,13 +166,13 @@ func TestOriginClassification(t *testing.T) {
 }
 
 func TestChainDetectionOpenWebUI(t *testing.T) {
-	now := time.Now()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) // a script sends the whole chain within one second
 	c := newChainDetector()
 	c.add(event{Time: now, IP: "203.0.113.1", Route: "/api/v1/auths/signup", Method: "POST"})
-	c.add(event{Time: now.Add(time.Minute), IP: "203.0.113.1", Route: "/api/v1/functions/create", Method: "POST"})
-	c.add(event{Time: now.Add(2 * time.Minute), IP: "203.0.113.1", Route: "/api/v1/functions/id/{id}/toggle", Method: "POST"})
-	c.add(event{Time: now.Add(3 * time.Minute), IP: "203.0.113.1", Port: 3000, Route: "/api/chat/completions", Method: "POST", Status: 200})
-	c.add(event{Time: now.Add(4 * time.Minute), IP: "203.0.113.1", Route: "/api/v1/functions/id/{id}/delete", Method: "DELETE"})
+	c.add(event{Time: now.Add(100 * time.Millisecond), IP: "203.0.113.1", Route: "/api/v1/functions/create", Method: "POST"})
+	c.add(event{Time: now.Add(200 * time.Millisecond), IP: "203.0.113.1", Route: "/api/v1/functions/id/{id}/toggle", Method: "POST"})
+	c.add(event{Time: now.Add(300 * time.Millisecond), IP: "203.0.113.1", Port: 3000, Route: "/api/chat/completions", Method: "POST", Status: 200})
+	c.add(event{Time: now.Add(400 * time.Millisecond), IP: "203.0.113.1", Route: "/api/v1/functions/id/{id}/delete", Method: "DELETE"})
 	// A chat without a stored function is ordinary use, not a chain step.
 	c.add(event{Time: now, IP: "203.0.113.2", Port: 3000, Route: "/api/chat/completions", Method: "POST", Status: 200})
 	chains := c.report()

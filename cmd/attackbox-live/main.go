@@ -1041,13 +1041,16 @@ func (c *chainDetector) report() []map[string]any {
 				_, hasCall := steps["tools_call"]
 				complete = hasInit && hasList && hasCall
 			}
-			var stepList []map[string]any
-			for name, t := range steps {
-				stepList = append(stepList, map[string]any{"name": name, "time": t.UTC().Format(time.RFC3339)})
+			names := make([]string, 0, len(steps))
+			for name := range steps {
+				names = append(names, name)
 			}
-			sort.Slice(stepList, func(i, j int) bool {
-				return stepList[i]["time"].(string) < stepList[j]["time"].(string)
-			})
+			// Steps of a script often share one second; the full record time keeps their order.
+			sort.Slice(names, func(i, j int) bool { return steps[names[i]].Before(steps[names[j]]) })
+			stepList := make([]map[string]any, len(names))
+			for i, name := range names {
+				stepList[i] = map[string]any{"name": name, "time": steps[name].UTC().Format(time.RFC3339)}
+			}
 			m := map[string]any{"kind": kind, "chain": kind, "ip": ip, "steps": stepList, "complete": complete}
 			for name, t := range steps {
 				m[name] = t.UTC().Format(time.RFC3339)
