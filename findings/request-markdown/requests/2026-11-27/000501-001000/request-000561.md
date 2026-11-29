@@ -1,0 +1,23 @@
+# Request 000561
+
+Sanitized public projection. Raw addresses, headers, query values, credentials, targets, and unreviewed text are not published.
+
+```json
+{
+  "id": 561,
+  "time": "2026-11-27T04:36:38.078204568Z",
+  "origin": "outside",
+  "method": "GET",
+  "route": "/",
+  "port": 3000,
+  "status": 200,
+  "agent": "Mozilla",
+  "probe": null,
+  "query": false,
+  "capturedBytes": 0,
+  "bodyState": "none",
+  "bodyTruncated": false,
+  "fields": [],
+  "prompt": null
+}
+```
