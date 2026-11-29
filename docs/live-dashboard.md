@@ -29,7 +29,7 @@ The `-dir` option reads from a local archive directory instead of connecting ove
 go run ./cmd/attackbox-live -dir ~/.local/share/attackbox-evidence
 ```
 
-The directory must hold the evidence paths under their absolute host paths, for example `<dir>/var/lib/attackbox-public-capture/requests/capture-20241128.jsonl`.
+The directory must hold the evidence paths under their absolute host paths, for example `<dir>/var/lib/attackbox-public-capture/requests/capture-20241128.jsonl`. The dashboard follows these files. `scripts/evidence-pull.sh` updates them in place every 15 minutes, so the data in this mode can be 15 minutes old.
 
 ## Data sources
 
@@ -39,7 +39,7 @@ The directory must hold the evidence paths under their absolute host paths, for 
 | OTLP traces | Pre-HTTP connections with outcome and TLS SNI class. Request spans with model, canary key, MCP method, credential type, and stream flag. | About two seconds. |
 | Shipper events | Host security events from Falco and audit-filter, egress blocks, and private bait traffic. | About two seconds. |
 
-The dashboard reads the capture and evidence files with `tail` through one SSH session. It reads files only.
+The dashboard reads the capture and evidence files with `tail -F`, with one SSH session for each source. It reads files only. At the start of each UTC day it changes to the new capture and shipper files. If a session stops, the source shows `waiting` with the last error text, and the dashboard tries again after five seconds.
 
 The source address is the TCP peer of the connection. The gateway ignores forwarded-address headers, because a client can set them to any value.
 
@@ -50,11 +50,11 @@ The dashboard shows views built for the project's purpose:
 | View | Fields |
 |---|---|
 | AI agent activity | One row per source address: chat and generation request counts, models asked, client tool names (at most 10, shown as text), system-message flag, stream flag, user-agents. |
-| Exploit chains | One row per source address and chain kind: the steps reached in order, with a time for each step, and complete or partial status. Chains shown: Open WebUI (signup, tool or function create, delete), LiteLLM (key generation, later use of that key), env-file canary reuse (canary served, same key seen as credential), MCP (initialize, tools/list, tools/call). |
+| Exploit chains | One row per source address and chain kind, newest activity first: the steps reached in time order, with a time for each step, and complete or partial status. Open WebUI steps: signup, tool or function create, function toggle, chat on port 3000 after a create (Open WebUI serves a stored pipe function as a model), delete. MCP steps: initialize, tools/list, tools/call. |
 | Host security | Falco rule names and priority counts, egress blocks split into reply-direction noise from published ports and container-initiated connections. |
 | Test environment | Counts of own or test traffic and private-bait events, kept separate from internet data. |
 
-Chains that the data cannot support are not shown. The credential matching for LiteLLM and canary reuse chains relies on the OTLP `attackbox.credential.value` attribute and the capture body field. The canary key comes from the OTLP `attackbox.canary.key` attribute. MCP method comes from the OTLP `attackbox.mcp.method` attribute.
+Chains that the data cannot support are not shown. The MCP method comes from the OTLP `attackbox.mcp.method` attribute.
 
 ## Data origin
 
@@ -103,5 +103,5 @@ Select **Pause** to stop the refresh while you read.
 ## Limits
 
 - The text filter does not search headers.
-- One SSH session stays open while the dashboard runs.
+- Three SSH sessions stay open while the dashboard runs, one for each source.
 - The dashboard has no geographic lookup. It does not send source addresses to a lookup service.

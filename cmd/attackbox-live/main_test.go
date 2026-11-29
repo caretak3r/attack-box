@@ -169,30 +169,28 @@ func TestChainDetectionOpenWebUI(t *testing.T) {
 	now := time.Now()
 	c := newChainDetector()
 	c.add(event{Time: now, IP: "203.0.113.1", Route: "/api/v1/auths/signup", Method: "POST"})
-	c.add(event{Time: now.Add(time.Minute), IP: "203.0.113.1", Route: "/api/v1/tools/create", Method: "POST"})
-	c.add(event{Time: now.Add(2 * time.Minute), IP: "203.0.113.1", Route: "/api/v1/tools/id/{id}/delete", Method: "DELETE"})
+	c.add(event{Time: now.Add(time.Minute), IP: "203.0.113.1", Route: "/api/v1/functions/create", Method: "POST"})
+	c.add(event{Time: now.Add(2 * time.Minute), IP: "203.0.113.1", Route: "/api/v1/functions/id/{id}/toggle", Method: "POST"})
+	c.add(event{Time: now.Add(3 * time.Minute), IP: "203.0.113.1", Port: 3000, Route: "/api/chat/completions", Method: "POST", Status: 200})
+	c.add(event{Time: now.Add(4 * time.Minute), IP: "203.0.113.1", Route: "/api/v1/functions/id/{id}/delete", Method: "DELETE"})
+	// A chat without a stored function is ordinary use, not a chain step.
+	c.add(event{Time: now, IP: "203.0.113.2", Port: 3000, Route: "/api/chat/completions", Method: "POST", Status: 200})
 	chains := c.report()
-	if len(chains) == 0 {
-		t.Fatal("no chain detected")
+	if len(chains) != 1 || chains[0]["ip"] != "203.0.113.1" || chains[0]["chain"] != "open_webui" {
+		t.Fatalf("chains = %v, want one open_webui chain for 203.0.113.1", chains)
 	}
-	var found bool
-	for _, ch := range chains {
-		if ch["chain"] == "open_webui" {
-			found = true
-			if _, ok := ch["signup"]; !ok {
-				t.Error("missing signup time")
-			}
-			if _, ok := ch["create"]; !ok {
-				t.Error("missing create time")
-			}
-			if _, ok := ch["delete"]; !ok {
-				t.Error("missing delete time")
-			}
-			break
-		}
+	var names []string
+	for _, s := range chains[0]["steps"].([]map[string]any) {
+		names = append(names, s["name"].(string))
 	}
-	if !found {
-		t.Error("open_webui chain not detected")
+	if got := strings.Join(names, ","); got != "signup,create,toggle,chat,delete" {
+		t.Errorf("steps = %s, want signup,create,toggle,chat,delete in time order", got)
+	}
+	if chains[0]["complete"] != true {
+		t.Error("chain not complete")
+	}
+	if got := newChainDetector().report(); got == nil || len(got) != 0 {
+		t.Errorf("empty report = %#v, want an empty list (the page maps over it)", got)
 	}
 }
 
@@ -247,37 +245,27 @@ func TestReadLinesCountsOverlongLines(t *testing.T) {
 	}
 }
 
-func TestCaptureReadResumesWithoutDuplicates(t *testing.T) {
-	dir := t.TempDir()
-	day := "20241122"
-	path := filepath.Join(dir, "capture-"+day+".jsonl")
+func TestFollowerReadResumesWithoutDuplicates(t *testing.T) {
+	root := t.TempDir()
+	f := newFollowers("", root)[0]
+	p := f.file("20241122")
 	line := `{"time":"2024-11-22T10:00:00Z","peer":"203.0.113.1","method":"GET","target":"/","route":"/","status":200}`
-	if err := os.WriteFile(path, []byte(line+"\n"+line+"\n"), 0600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	c := &capture{dir: dir, port: 443, lines: map[string]int{}}
+	if err := os.WriteFile(filepath.Join(root, p), []byte(line+"\n"+line+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	st := newStore(1000)
-	state := c.read(context.Background(), st, day, false)
-	if state != "ok" {
-		t.Errorf("state: %s", state)
+	f.read(context.Background(), st, &sourceStatus{}, p, false)
+	if f.lines[p] != 2 || len(st.events) != 2 {
+		t.Errorf("lines %d, events %d; want 2 and 2", f.lines[p], len(st.events))
 	}
-	if c.lines[day] != 2 {
-		t.Errorf("lines: %d, want 2", c.lines[day])
-	}
-	if len(st.events) != 2 {
-		t.Errorf("events: %d, want 2", len(st.events))
-	}
-	c.lines[day] = 1
+	f.lines[p] = 1
 	st2 := newStore(1000)
-	state = c.read(context.Background(), st2, day, false)
-	if state != "ok" {
-		t.Errorf("state: %s", state)
-	}
-	if c.lines[day] != 2 {
-		t.Errorf("lines after resume: %d, want 2", c.lines[day])
-	}
-	if len(st2.events) != 1 {
-		t.Errorf("events after resume: %d, want 1", len(st2.events))
+	f.read(context.Background(), st2, &sourceStatus{}, p, false)
+	if f.lines[p] != 2 || len(st2.events) != 1 {
+		t.Errorf("after resume: lines %d, events %d; want 2 and 1", f.lines[p], len(st2.events))
 	}
 }
 
@@ -462,26 +450,49 @@ func TestHandlerRefusesOtherOriginsAndMethods(t *testing.T) {
 	}
 }
 
-func TestDirModeReadsLocalArchive(t *testing.T) {
-	dir := t.TempDir()
-	captureDir := filepath.Join(dir, "var/lib/attackbox-public-capture/requests")
-	if err := os.MkdirAll(captureDir, 0700); err != nil {
+// The page is live only if lines that the gateway appends after startup reach the store.
+func TestFollowerFollowsAppendedLines(t *testing.T) {
+	root := t.TempDir()
+	f := newFollowers("", root)[0]
+	p := filepath.Join(root, f.file(time.Now().UTC().Format("20060102")))
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		t.Fatal(err)
 	}
-	day := time.Now().UTC().Format("20060102")
 	line := `{"time":"2024-11-22T10:00:00Z","peer":"203.0.113.1","method":"GET","target":"/","route":"/","status":200}`
-	if err := os.WriteFile(filepath.Join(captureDir, "capture-"+day+".jsonl"), []byte(line+"\n"), 0600); err != nil {
+	if err := os.WriteFile(p, []byte(line+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-
-	c := &capture{dir: filepath.Join(dir, "/var/lib/attackbox-public-capture/requests"), port: 443, lines: map[string]int{}}
-	st := newStore(1000)
-	state := c.read(context.Background(), st, day, false)
-	if state != "ok" {
-		t.Errorf("state: %s", state)
+	st, status := newStore(1000), &sourceStatus{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.run(ctx, st, status, 1); close(done) }()
+	defer func() { cancel(); <-done }()
+	wait := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			st.mu.RLock()
+			got := len(st.events)
+			st.mu.RUnlock()
+			if got >= n {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("events = %d, want %d", got, n)
+			}
+		}
 	}
-	if len(st.events) != 1 {
-		t.Errorf("events: %d, want 1", len(st.events))
+	wait(1)
+	fh, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fh.WriteString(strings.Replace(line, "203.0.113.1", "203.0.113.2", 1) + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	fh.Close()
+	wait(2)
+	if s := status.get()["capture"]; s["state"] != "following" {
+		t.Errorf("capture status = %v, want following", s)
 	}
 }
 
@@ -614,40 +625,16 @@ func TestArchiveLayoutReadsContractPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := &capture{dir: filepath.Join(root, "/var/lib/attackbox-public-capture/requests"), port: 443, lines: map[string]int{}}
-	st := newStore(1000)
-	state := c.read(context.Background(), st, day, false)
-	if state != "ok" {
-		t.Errorf("capture state: %s", state)
-	}
-	if len(st.events) != 1 {
-		t.Errorf("capture events: %d, want 1", len(st.events))
-	}
-
-	otel := &otelSource{dir: root, port: 443}
-	st2 := newStore(1000)
-	otelState := otel.read(context.Background(), st2, day, false)
-	if otelState != "ok" {
-		t.Errorf("otel state: %s", otelState)
-	}
-	if len(st2.events) != 1 {
-		t.Errorf("otel events: %d, want 1", len(st2.events))
-	}
-	if st2.events[0].Kind != "connection" {
-		t.Errorf("otel event kind: %s, want connection", st2.events[0].Kind)
-	}
-
-	shipper := &shipperSource{dir: root}
-	st3 := newStore(1000)
-	shipperState := shipper.read(context.Background(), st3, day, false)
-	if shipperState != "ok" {
-		t.Errorf("shipper state: %s", shipperState)
-	}
-	if len(st3.events) != 1 {
-		t.Errorf("shipper events: %d, want 1", len(st3.events))
-	}
-	if st3.events[0].Kind != "security" {
-		t.Errorf("shipper event kind: %s, want security", st3.events[0].Kind)
+	for i, want := range []string{"", "connection", "security"} {
+		f := newFollowers("", root)[i]
+		st := newStore(1000)
+		f.read(context.Background(), st, &sourceStatus{}, f.file(day), false)
+		if len(st.events) != 1 {
+			t.Fatalf("%s events: %d, want 1", f.name, len(st.events))
+		}
+		if want != "" && st.events[0].Kind != want {
+			t.Errorf("%s event kind: %s, want %s", f.name, st.events[0].Kind, want)
+		}
 	}
 }
 
@@ -989,7 +976,7 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 	status := &sourceStatus{}
 	offsetTime := time.Date(2024, 1, 1, 7, 0, 0, 0, time.FixedZone("EST", -5*60*60))
 	for _, source := range []string{"capture", "otel", "shipper"} {
-		status.set(source, "following", offsetTime)
+		status.set(source, "following", "", offsetTime)
 	}
 	h := handler(st, map[string]bool{"localhost:8080": true}, []int{443}, status)
 	req := httptest.NewRequest("GET", "http://localhost:8080/api/state?window=7d&who=all", nil)

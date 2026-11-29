@@ -466,17 +466,8 @@ function renderChains(v) {
   const rows = v.chains.map((c) => {
     const btn = ipButton(c.ip, false);
     const kind = c.chain.replace(/_/g, ' ');
-    const steps = [];
-    if (c.chain === 'open_webui') {
-      steps.push(`signup: ${clock(c.signup)}`, `create: ${clock(c.create)}`, `delete: ${clock(c.delete)}`);
-    } else if (c.chain === 'litellm') {
-      steps.push(`generate: ${clock(c.generate)}`);
-      if (c.use) steps.push(`use: ${clock(c.use)}`);
-    } else if (c.chain === 'canary_reuse') {
-      steps.push(`served: ${clock(c.served)}`, `reused: ${clock(c.reused)}`);
-    } else if (c.chain === 'mcp') {
-      steps.push(`initialize: ${clock(c.initialize)}`, `tools/list: ${clock(c.tools_list)}`, `tools/call: ${clock(c.tools_call)}`);
-    }
+    const label = { tools_list: 'tools/list', tools_call: 'tools/call' };
+    const steps = c.steps.map((s) => `${label[s.name] || s.name}: ${clock(s.time)}`);
     const complete = c.complete ? 'complete' : 'partial';
     return row([[btn], [kind], [steps.join(', '), 'wide'], [complete]]);
   });

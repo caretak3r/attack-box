@@ -19,10 +19,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -541,54 +543,41 @@ func (s *store) add(e event) {
 	}
 }
 
-type sourceStatus struct {
-	mu      sync.RWMutex
-	capture string
-	otel    string
-	shipper string
-	capLast time.Time
-	otlLast time.Time
-	shpLast time.Time
+type sourceState struct {
+	state, detail string
+	last          time.Time
 }
 
-func (s *sourceStatus) set(src, state string, last time.Time) {
+type sourceStatus struct {
+	mu sync.RWMutex
+	m  map[string]sourceState
+}
+
+func (s *sourceStatus) set(src, state, detail string, last time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch src {
-	case "capture":
-		s.capture = state
-		if last.After(s.capLast) {
-			s.capLast = last.UTC()
-		}
-	case "otel":
-		s.otel = state
-		if last.After(s.otlLast) {
-			s.otlLast = last.UTC()
-		}
-	case "shipper":
-		s.shipper = state
-		if last.After(s.shpLast) {
-			s.shpLast = last.UTC()
-		}
+	if s.m == nil {
+		s.m = make(map[string]sourceState)
 	}
+	v := s.m[src]
+	v.state, v.detail = state, detail
+	if last.After(v.last) {
+		v.last = last.UTC()
+	}
+	s.m[src] = v
 }
 
 func (s *sourceStatus) get() map[string]map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := map[string]map[string]any{
-		"capture": {"state": s.capture, "last": ""},
-		"otel":    {"state": s.otel, "last": ""},
-		"shipper": {"state": s.shipper, "last": ""},
-	}
-	if !s.capLast.IsZero() {
-		out["capture"]["last"] = s.capLast.UTC().Format(time.RFC3339)
-	}
-	if !s.otlLast.IsZero() {
-		out["otel"]["last"] = s.otlLast.UTC().Format(time.RFC3339)
-	}
-	if !s.shpLast.IsZero() {
-		out["shipper"]["last"] = s.shpLast.UTC().Format(time.RFC3339)
+	out := make(map[string]map[string]any)
+	for _, src := range []string{"capture", "otel", "shipper"} {
+		v := s.m[src]
+		last := ""
+		if !v.last.IsZero() {
+			last = v.last.Format(time.RFC3339)
+		}
+		out[src] = map[string]any{"state": v.state, "detail": v.detail, "last": last}
 	}
 	return out
 }
@@ -995,55 +984,46 @@ func newChainDetector() *chainDetector {
 	return &chainDetector{chains: make(map[string]map[string]map[string]time.Time)}
 }
 
+func (c *chainDetector) step(ip, kind, name string, t time.Time) {
+	if c.chains[ip] == nil {
+		c.chains[ip] = make(map[string]map[string]time.Time)
+	}
+	if c.chains[ip][kind] == nil {
+		c.chains[ip][kind] = make(map[string]time.Time)
+	}
+	c.chains[ip][kind][name] = t
+}
+
 func (c *chainDetector) add(e event) {
-	key := e.IP
-	if key == "" {
+	if e.IP == "" {
 		return
 	}
-	if c.chains[key] == nil {
-		c.chains[key] = make(map[string]map[string]time.Time)
+	r := e.Route
+	switch {
+	case strings.HasPrefix(r, "/api/v1/auths/signup"):
+		c.step(e.IP, "open_webui", "signup", e.Time)
+	case strings.HasSuffix(r, "/tools/create"), strings.HasSuffix(r, "/functions/create"):
+		c.step(e.IP, "open_webui", "create", e.Time)
+	case strings.HasPrefix(r, "/api/v1/functions/") && strings.HasSuffix(r, "/toggle"):
+		c.step(e.IP, "open_webui", "toggle", e.Time)
+	case strings.HasSuffix(r, "/delete") && (strings.Contains(r, "/tools/") || strings.Contains(r, "/functions/")):
+		c.step(e.IP, "open_webui", "delete", e.Time)
+	// Open WebUI serves a stored pipe function as a model, so a chat after a create calls the stored code.
+	case r == "/api/chat/completions" && e.Port == 3000 && !c.chains[e.IP]["open_webui"]["create"].IsZero():
+		c.step(e.IP, "open_webui", "chat", e.Time)
 	}
-	if strings.HasPrefix(e.Route, "/api/v1/auths/signup") {
-		if c.chains[key]["open_webui"] == nil {
-			c.chains[key]["open_webui"] = make(map[string]time.Time)
-		}
-		c.chains[key]["open_webui"]["signup"] = e.Time
-	}
-	if strings.Contains(e.Route, "/tools/create") || strings.Contains(e.Route, "/functions/create") {
-		if c.chains[key]["open_webui"] == nil {
-			c.chains[key]["open_webui"] = make(map[string]time.Time)
-		}
-		c.chains[key]["open_webui"]["create"] = e.Time
-	}
-	if strings.Contains(e.Route, "/tools/") && strings.Contains(e.Route, "/delete") ||
-		strings.Contains(e.Route, "/functions/") && strings.Contains(e.Route, "/delete") {
-		if c.chains[key]["open_webui"] == nil {
-			c.chains[key]["open_webui"] = make(map[string]time.Time)
-		}
-		c.chains[key]["open_webui"]["delete"] = e.Time
-	}
-	if e.MCPMethod == "initialize" {
-		if c.chains[key]["mcp"] == nil {
-			c.chains[key]["mcp"] = make(map[string]time.Time)
-		}
-		c.chains[key]["mcp"]["initialize"] = e.Time
-	}
-	if e.MCPMethod == "tools/list" {
-		if c.chains[key]["mcp"] == nil {
-			c.chains[key]["mcp"] = make(map[string]time.Time)
-		}
-		c.chains[key]["mcp"]["tools_list"] = e.Time
-	}
-	if e.MCPMethod == "tools/call" {
-		if c.chains[key]["mcp"] == nil {
-			c.chains[key]["mcp"] = make(map[string]time.Time)
-		}
-		c.chains[key]["mcp"]["tools_call"] = e.Time
+	switch e.MCPMethod {
+	case "initialize":
+		c.step(e.IP, "mcp", "initialize", e.Time)
+	case "tools/list":
+		c.step(e.IP, "mcp", "tools_list", e.Time)
+	case "tools/call":
+		c.step(e.IP, "mcp", "tools_call", e.Time)
 	}
 }
 
 func (c *chainDetector) report() []map[string]any {
-	var out []map[string]any
+	out := []map[string]any{}
 	for ip, kinds := range c.chains {
 		for kind, steps := range kinds {
 			if len(steps) == 0 {
@@ -1075,6 +1055,12 @@ func (c *chainDetector) report() []map[string]any {
 			out = append(out, m)
 		}
 	}
+	// Newest activity first; the source and kind break ties, so rows keep their place between refreshes.
+	last := func(m map[string]any) string {
+		steps := m["steps"].([]map[string]any)
+		return steps[len(steps)-1]["time"].(string) + "\x00" + m["ip"].(string) + "\x00" + m["kind"].(string)
+	}
+	sort.Slice(out, func(i, j int) bool { return last(out[i]) > last(out[j]) })
 	return out
 }
 
@@ -1089,144 +1075,120 @@ func (s *store) event(seq uint64) (event, bool) {
 	return event{}, false
 }
 
-type capture struct {
-	dir      string
-	port     int
-	lines    map[string]int
-	lastTime time.Time
+// follower reads one evidence file with tail: on the host over SSH, or below a local archive root.
+type follower struct {
+	name  string                  // status name: capture, otel or shipper
+	ssh   string                  // SSH alias; empty reads root on this machine
+	root  string                  // local archive root that holds the host paths
+	file  func(day string) string // host path for a UTC day; an undated file ignores the day
+	parse func([]byte) []event
+	lines map[string]int // complete lines consumed for each path
 }
 
-func (c *capture) read(ctx context.Context, st *store, day string, isTail bool) string {
-	path := filepath.Join(c.dir, "capture-"+day+".jsonl")
-	if isTail {
-		return "pending"
+func newFollowers(ssh, root string) []*follower {
+	capture := func(b []byte) []event {
+		if e, ok := parseCapture(b, 443); ok {
+			return []event{e}
+		}
+		return nil
 	}
-	f, err := os.Open(path)
+	otel := func(b []byte) []event { events, _ := parseOTLP(b, 443); return events }
+	shipper := func(b []byte) []event { events, _ := parseShipperEnvelope(b); return events }
+	return []*follower{
+		{name: "capture", ssh: ssh, root: root, parse: capture, lines: map[string]int{},
+			file: func(day string) string { return "/var/lib/attackbox-public-capture/requests/capture-" + day + ".jsonl" }},
+		{name: "otel", ssh: ssh, root: root, parse: otel, lines: map[string]int{},
+			file: func(string) string { return "/var/lib/attackbox-evidence/public-otel/traces.jsonl" }},
+		{name: "shipper", ssh: ssh, root: root, parse: shipper, lines: map[string]int{},
+			file: func(day string) string { return "/var/lib/attackbox-evidence/shipper/events-" + day + ".jsonl" }},
+	}
+}
+
+func (f *follower) command(ctx context.Context, p string, follow bool) *exec.Cmd {
+	args := []string{"-n", "+" + strconv.Itoa(f.lines[p]+1)}
+	if follow {
+		args = append(args, "-F")
+	}
+	if f.ssh == "" {
+		return exec.CommandContext(ctx, "/usr/bin/tail", append(args, filepath.Join(f.root, p))...)
+	}
+	// The alias passes a strict pattern in main and the paths are constants, so the remote command holds no shell syntax.
+	return exec.CommandContext(ctx, "/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", f.ssh, "tail "+strings.Join(append(args, p), " "))
+}
+
+type tailWriter struct{ b []byte }
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.b = append(w.b, p...)
+	if len(w.b) > 400 {
+		w.b = w.b[len(w.b)-400:]
+	}
+	return len(p), nil
+}
+
+// read adds the lines of p after those already consumed; with follow it waits for new lines until ctx ends.
+// It returns the last error output of tail.
+func (f *follower) read(ctx context.Context, st *store, status *sourceStatus, p string, follow bool) string {
+	cmd := f.command(ctx, p, follow)
+	var stderr tailWriter
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "missing"
-		}
-		return "error"
+		return "cannot start the reader"
 	}
-	defer f.Close()
-	skip := c.lines[day]
-	var n int
-	var last time.Time
-	readLines(f, func(line []byte) {
-		n++
-		if n <= skip {
-			return
-		}
-		if e, ok := parseCapture(line, c.port); ok {
+	state := "loading"
+	if follow {
+		state = "following"
+		status.set(f.name, state, "", time.Time{})
+	}
+	_ = readLines(out, func(line []byte) {
+		f.lines[p]++
+		for _, e := range f.parse(line) {
 			st.add(e)
-			if e.Time.After(last) {
-				last = e.Time
-			}
+			status.set(f.name, state, "", e.Time) // the record time, not the read time
 		}
 	})
-	c.lines[day] = n
-	c.lastTime = last
-	if !last.IsZero() {
-		return "ok"
-	}
-	return "no_data"
+	_ = cmd.Wait()
+	return strings.TrimSpace(string(bytes.ToValidUTF8(stderr.b, nil)))
 }
 
-type otelSource struct {
-	dir      string
-	port     int
-	lines    map[string]int
-	lastTime time.Time
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
-func (o *otelSource) read(ctx context.Context, st *store, day string, isTail bool) string {
-	if isTail {
-		return "pending"
+// run loads the earlier days, then follows the current file until ctx ends.
+// shortcut: a restart of the undated OTLP file resumes by line count, so a rotation between two runs skips lines; track the inode if that matters.
+func (f *follower) run(ctx context.Context, st *store, status *sourceStatus, days int) {
+	now := time.Now().UTC()
+	dated := f.file("1") != f.file("2")
+	for d := days - 1; dated && d >= 1 && ctx.Err() == nil; d-- {
+		f.read(ctx, st, status, f.file(now.AddDate(0, 0, -d).Format("20060102")), false)
 	}
-	if o.lines == nil {
-		o.lines = make(map[string]int)
-	}
-	dir := filepath.Join(o.dir, "var/lib/attackbox-evidence/public-otel")
-	var paths []string
-	paths = append(paths, filepath.Join(dir, "traces.jsonl"))
-	paths = append(paths, filepath.Join(dir, "traces-"+day+".jsonl"))
-	var last time.Time
-	for _, path := range paths {
-		f, err := os.Open(path)
-		if err != nil {
-			continue
+	for ctx.Err() == nil {
+		now = time.Now().UTC()
+		var readCtx context.Context
+		var cancel context.CancelFunc
+		if dated {
+			// Each UTC day has its own file. Follow the old one a little longer to read its last lines.
+			readCtx, cancel = context.WithDeadline(ctx, time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 10, 0, time.UTC))
+		} else {
+			readCtx, cancel = context.WithCancel(ctx)
 		}
-		skip := o.lines[path]
-		var n int
-		readLines(f, func(line []byte) {
-			n++
-			if n <= skip {
-				return
-			}
-			if events, ok := parseOTLP(line, o.port); ok {
-				for _, e := range events {
-					st.add(e)
-					if e.Time.After(last) {
-						last = e.Time
-					}
-				}
-			}
-		})
-		f.Close()
-		o.lines[path] = n
-	}
-	o.lastTime = last
-	if !last.IsZero() {
-		return "ok"
-	}
-	return "no_data"
-}
-
-type shipperSource struct {
-	dir      string
-	lines    map[string]int
-	lastTime time.Time
-}
-
-func (s *shipperSource) read(ctx context.Context, st *store, day string, isTail bool) string {
-	if isTail {
-		return "pending"
-	}
-	if s.lines == nil {
-		s.lines = make(map[string]int)
-	}
-	path := filepath.Join(s.dir, "var/lib/attackbox-evidence/shipper/events-"+day+".jsonl")
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "missing"
+		detail := f.read(readCtx, st, status, f.file(now.Format("20060102")), true)
+		dayEnded := readCtx.Err() != nil
+		cancel()
+		if ctx.Err() == nil && !dayEnded {
+			status.set(f.name, "waiting", detail, time.Time{})
+			sleep(ctx, 5*time.Second)
 		}
-		return "error"
 	}
-	defer f.Close()
-	skip := s.lines[day]
-	var n int
-	var last time.Time
-	readLines(f, func(line []byte) {
-		n++
-		if n <= skip {
-			return
-		}
-		if events, ok := parseShipperEnvelope(line); ok {
-			for _, e := range events {
-				st.add(e)
-				if e.Time.After(last) {
-					last = e.Time
-				}
-			}
-		}
-	})
-	s.lines[day] = n
-	s.lastTime = last
-	if !last.IsZero() {
-		return "ok"
-	}
-	return "no_data"
 }
 
 func readLines(r io.Reader, fn func([]byte)) error {
@@ -1357,7 +1319,10 @@ func main() {
 		}
 	}
 
-	if *dir == "" && *ssh != "" {
+	if *dir == "" && !sshAliasRE.MatchString(*ssh) {
+		log.Fatal("-ssh must be a plain SSH alias, or set -dir")
+	}
+	if *dir == "" {
 		cmd := exec.Command("ssh", *ssh, "echo ${SSH_CLIENT%% *}")
 		if out, err := cmd.Output(); err == nil {
 			egress := strings.TrimSpace(string(out))
@@ -1378,34 +1343,20 @@ func main() {
 		}
 	}
 
-	status := &sourceStatus{}
+	if *days < 1 || *days > 7 {
+		log.Fatal("-days must be 1 to 7")
+	}
+	alias := *ssh
 	if *dir != "" {
-		var daysToRead []string
-		for i := range *days {
-			daysToRead = append(daysToRead, time.Now().UTC().AddDate(0, 0, -i).Format("20060102"))
-		}
-		c := &capture{
-			dir:   filepath.Join(*dir, "var/lib/attackbox-public-capture/requests"),
-			port:  443,
-			lines: make(map[string]int),
-		}
-		for _, day := range daysToRead {
-			if c.read(context.Background(), st, day, false) == "ok" {
-				status.set("capture", "following", c.lastTime)
-			}
-		}
-		o := &otelSource{dir: *dir, port: 443}
-		for _, day := range daysToRead {
-			if o.read(context.Background(), st, day, false) == "ok" {
-				status.set("otel", "following", o.lastTime)
-			}
-		}
-		s := &shipperSource{dir: *dir}
-		for _, day := range daysToRead {
-			if s.read(context.Background(), st, day, false) == "ok" {
-				status.set("shipper", "following", s.lastTime)
-			}
-		}
+		alias = ""
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	status := &sourceStatus{}
+	var readers sync.WaitGroup
+	for _, f := range newFollowers(alias, *dir) {
+		readers.Go(func() { f.run(ctx, st, status, *days) })
 	}
 
 	allowedHosts := map[string]bool{*listen: true}
@@ -1418,9 +1369,9 @@ func main() {
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
 	<-ctx.Done()
 	srv.Shutdown(context.Background())
+	readers.Wait() // stop the tail processes before exit
 }
+
+var sshAliasRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
