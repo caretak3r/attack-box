@@ -21,6 +21,8 @@ Bulk records include safe endpoint or probe labels, status, client family, and b
 
 The snapshot starts on November 25, 2026. The November 24 report has totals only. The last capture day can be partial. No source can recover uncaptured requests or response bodies.
 
+The [Git-tracked Markdown archive](https://github.com/caretak3r/attack-box/tree/findings-markdown/findings/request-markdown) is in this repository on the `findings-markdown` branch. It contains the same individual files as the matching ZIP snapshot, grouped by UTC date and request ID range.
+
 The repository keeps the sanitized JSON snapshots in [`request-archive/`](request-archive/). `pnpm build` in `site/` verifies the snapshots and the approved case ledger digests before export. It generates the Markdown and ZIP for GitHub Pages. Daily aggregate publication does not refresh this snapshot.
 
 To refresh it on the operator Mac, run this from the repository root. Set `ATTACKBOX_OWN_ADDRESSES` to the comma-separated operator and host addresses for the capture period first.
