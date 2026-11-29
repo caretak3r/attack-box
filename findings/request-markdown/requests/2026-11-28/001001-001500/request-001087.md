@@ -1,0 +1,23 @@
+# Request 001087
+
+Sanitized public projection. Raw addresses, headers, query values, credentials, targets, and unreviewed text are not published.
+
+```json
+{
+  "id": 1087,
+  "time": "2026-11-28T03:19:07.133301674Z",
+  "origin": "outside",
+  "method": "POST",
+  "route": "/api/show",
+  "port": 11434,
+  "status": 200,
+  "agent": "Mozilla",
+  "probe": null,
+  "query": false,
+  "capturedBytes": 47,
+  "bodyState": "json-object",
+  "bodyTruncated": false,
+  "fields": [],
+  "prompt": null
+}
+```
