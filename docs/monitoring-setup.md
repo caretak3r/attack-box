@@ -22,7 +22,12 @@ The shipper event envelope format: `{"ts","role","seq","record"}` per line, fsyn
 
 ### Evidence pull script
 
-`scripts/evidence-pull.sh` uses rsync over SSH alias `attackbox` into the local archive directory (default `~/.local/share/attackbox-evidence`). The archive mirrors host paths and never deletes.
+`scripts/evidence-pull.sh` uses rsync over SSH alias `attackbox` into the local archive directory (default `~/.local/share/attackbox-evidence`). The archive uses the host paths. A pull never deletes or changes bytes that the archive already holds:
+
+- When a host file grows, the pull adds the new bytes to the end of the archive file. The file stays the same file, so the dashboard continues to follow it.
+- When a host file no longer starts with the archived bytes, the pull moves the archive copy, unchanged, to `superseded/<UTC time>-<PID>/` and then copies the host file. The pull removes a moved copy only when another archive file starts with all of its bytes. Log rotation (`traces-<time>.jsonl`, `events.jsonl.1` to `.3`) does not cause an alarm. Any other change prints `DIVERGED <path>` on stderr, and the pull exits with status 65. Treat that as possible tampering on the host.
+- Files that the host deletes stay in the archive.
+- Homebrew rsync (`/opt/homebrew/bin/rsync`) and ssh run in a macOS sandbox. They write only into a staging copy of the archive in the user temporary directory. They cannot write to the archive itself. In the home directory, they can read only the SSH configuration, the files that it includes, and the repository `.vultr` directory. They can connect only to port 22. The pull skips host symlinks and host file names with characters other than letters, digits, `.`, `_` and `-`.
 
 ```bash
 # Pull evidence from VPS to local archive
