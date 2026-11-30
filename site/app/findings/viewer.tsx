@@ -876,6 +876,23 @@ export function FindingsViewer({ days, telemetry }: Props) {
         {activeTab === 'archive' && (
           <div className={styles.tabPanel}>
             <div className={styles.journeyGrid}>
+              <div className={styles.journeyCard}>
+                <h3>
+                  <a
+                    href="https://github.com/caretak3r/attack-box/tree/main/findings/logs"
+                    className={styles.linkBtn}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Organized Service Logs (.jsonl on GitHub) →
+                  </a>
+                </h3>
+                <p>
+                  20,559 HTTP requests split across all 10 decoy services (Ollama, LiteLLM, Open WebUI, vLLM, LocalAI,
+                  ComfyUI, LM Studio, Jupyter, HTTP/HTTPS), 1,944 OTel pre-HTTP TCP/TLS spans, and 3,868 Falco runtime
+                  alerts.
+                </p>
+              </div>
               {journeys.map(j => (
                 <div key={j.slug} className={styles.journeyCard}>
                   <h3>

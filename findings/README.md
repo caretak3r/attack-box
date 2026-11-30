@@ -2,7 +2,7 @@
 
 Consolidated defensive research telemetry captured from the public AttackBox honeypot across ten simulated AI API ports (`80`, `443`, `1234`, `3000`, `4000`, `8000`, `8080`, `8188`, `8888`, `11434`). Every response returned by the gateway is synthetic; zero models, tools, workflows, or commands were executed.
 
-[Explore the interactive 3D Findings Dashboard](https://silent.engineer/attack-box/findings/) · [Sanitized telemetry JSON](telemetry.json)
+[Explore the interactive 3D Findings Dashboard](https://silent.engineer/attack-box/findings/) · [Organized Service Logs (`findings/logs/`)](logs/README.md) · [Sanitized telemetry JSON](telemetry.json)
 
 ## Snapshot Totals (Nov 25 – Nov 29, 2026 UTC)
 
