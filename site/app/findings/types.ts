@@ -9,6 +9,27 @@ export type VectorId =
   | 'cred_harvest'
   | 'web_recon'
 
+export type ThreatTag =
+  | 'rce'
+  | 'artex'
+  | 'pentest_agent'
+  | 'prompt_injection'
+  | 'mcp_rce'
+  | 'file_exfil'
+  | 'anti_honeypot'
+  | 'dos_limit'
+
+export const THREAT_TAG_META: Record<ThreatTag, { label: string; short: string }> = {
+  rce: { label: 'RCE Attempts', short: 'RCE' },
+  artex: { label: 'Artex Probes', short: 'ARTEX' },
+  pentest_agent: { label: 'Pentest Agents', short: 'PENTEST' },
+  prompt_injection: { label: 'Prompt Injection', short: 'INJECTION' },
+  mcp_rce: { label: 'MCP Tool Calls', short: 'MCP' },
+  file_exfil: { label: 'File / Callback Exfil', short: 'EXFIL' },
+  anti_honeypot: { label: 'Anti-Honeypot', short: 'CANARY' },
+  dos_limit: { label: '64 KiB Limit (413)', short: '413 DOS' },
+}
+
 export type TelemetryEvent = {
   id: string
   time: string
@@ -31,6 +52,7 @@ export type TelemetryEvent = {
   promptChars: number
   promptPreview: string
   signature: string
+  threatTags?: ThreatTag[]
   headers: Record<string, string>
   body: string
 }

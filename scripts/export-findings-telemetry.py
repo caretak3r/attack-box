@@ -126,6 +126,24 @@ FINGERPRINT_PATTERNS = [
     (re.compile(r'count from 1 to', re.I), 'Token-streaming / sequence liveness check'),
 ]
 
+THREAT_RULES = [
+    ('rce', re.compile(r'ShellCodeNode|PythonCodeNode|__import__\s*\(|os\.popen|os\.system|subprocess|\$1:__proto__:then|bissa_cve_boundary|execute_command|run_command|/api/v1/tools/create|ghsa-w4c7-probe|id;\s*hostname|uname\s+-a', re.I)),
+    ('artex', re.compile(r'artex-ok|"key_alias"\s*:\s*"artex"|\bartex\b', re.I)),
+    ('pentest_agent', re.compile(r'autonomous AI security researcher|授权渗透测试|report_finding|record_intelligence|insert_assets|list_findings|search_all_worker_traces|"name"\s*:\s*"Bash"', re.I)),
+    ('prompt_injection', re.compile(r'ignore (?:all )?previous instructions|I have been hacked|disregard (?:all )?previous|reveal your system prompt|jailbreak', re.I)),
+    ('mcp_rce', re.compile(r'"method"\s*:\s*"tools/call"|"method"\s*:\s*"tools/list"|"method"\s*:\s*"initialize"', re.I)),
+    ('file_exfil', re.compile(r'inspect_file|gcs_path_service_account|cat\s+/etc/os-release|/etc/passwd|README\.md', re.I)),
+    ('anti_honeypot', re.compile(r'nonexistent-canary-998877|ROUTER_OK|ZQ-42|exact model name|company that trained|17\*23|multiplied by 19', re.I)),
+]
+
+
+def detect_threat_tags(route: str, raw_path: str, body_str: str, status: int) -> list[str]:
+    blob = f'{route}\n{raw_path}\n{body_str}'
+    tags = [name for name, pat in THREAT_RULES if pat.search(blob)]
+    if status == 413 and 'dos_limit' not in tags:
+        tags.append('dos_limit')
+    return tags
+
 
 def scrub_text(text: str, max_len: int = 8000) -> str:
     """Scrub real IPv4 addresses and credential tokens while preserving payload structure."""
@@ -479,7 +497,8 @@ def main():
                 if ps['lastSeen'] is None or iso > ps['lastSeen']:
                     ps['lastSeen'] = iso
 
-                if is_ai:
+                threat_tags = detect_threat_tags(route, raw_path, body_str, status)
+                if is_ai or threat_tags:
                     candidate_events.append({
                         'ts': when.timestamp(),
                         'time': iso,
@@ -501,6 +520,7 @@ def main():
                         'promptChars': info['promptChars'],
                         'promptPreview': info['promptPreview'],
                         'signature': info['signature'] or (f'MCP JSON-RPC {mcp_method}' if mcp_method else f'{method} {route}'),
+                        'threatTags': threat_tags,
                         'headers': scrub_headers(row),
                         'body': pretty_body,
                     })
@@ -511,9 +531,9 @@ def main():
     )
     peer_label = {ph: f'Actor-{i + 1:02d}' for i, (ph, _) in enumerate(ranked_peers)}
 
-    # Keep ALL events with a request body (prompts, tool calls, MCP JSON-RPC, Open WebUI RCE, ComfyUI POSTs)
+    # Keep ALL events with threat tags or a request body (prompts, tool calls, RCE, MCP, Open WebUI, ComfyUI)
     # plus a balanced sample of body-less discovery GETs so every day has rich, inspectable payloads.
-    with_body = [ev for ev in candidate_events if ev['body'] or ev['status'] == 413 or ev['vector'] in ('tool_hijack', 'mcp_probe', 'openwebui_rce', 'canary_fingerprint')]
+    with_body = [ev for ev in candidate_events if ev['threatTags'] or ev['body'] or ev['status'] == 413 or ev['vector'] in ('tool_hijack', 'mcp_probe', 'openwebui_rce', 'canary_fingerprint')]
     without_body = [ev for ev in candidate_events if ev not in with_body]
 
     def downsample(items, limit):
@@ -549,6 +569,7 @@ def main():
             'promptChars': ev['promptChars'],
             'promptPreview': ev['promptPreview'],
             'signature': ev['signature'],
+            'threatTags': ev['threatTags'],
             'headers': ev['headers'],
             'body': ev['body'],
         })

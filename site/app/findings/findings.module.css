@@ -204,6 +204,55 @@
   font-weight: 600;
 }
 
+.threatBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--bad);
+  border-left: 4px solid var(--bad);
+}
+
+.threatPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+  cursor: pointer;
+  border-radius: 0;
+}
+
+.threatPill:hover {
+  border-color: var(--bad);
+}
+
+.threatPill[aria-pressed='true'] {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fdfbf7;
+  font-weight: 700;
+}
+
+.threatBadge {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 4px;
+  background: var(--bad);
+  color: #fdfbf7;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
 .swatch {
   width: 8px;
   height: 8px;

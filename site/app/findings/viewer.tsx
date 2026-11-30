@@ -5,10 +5,12 @@ import Link from 'next/link'
 import { journeys } from './journeys'
 import { ThreatLandscape3D } from './ThreatLandscape3D'
 import {
+  THREAT_TAG_META,
   VECTOR_COLORS,
   type DayData,
   type TelemetryDataset,
   type TelemetryEvent,
+  type ThreatTag,
   type VectorId,
 } from './types'
 import styles from './findings.module.css'
@@ -39,6 +41,7 @@ function statusClass(code: number): string {
 export function FindingsViewer({ days, telemetry }: Props) {
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [activeVector, setActiveVector] = useState<VectorId | 'all'>('all')
+  const [activeThreat, setActiveThreat] = useState<'none' | 'any' | ThreatTag>('none')
   const [activePort, setActivePort] = useState<number | null>(null)
   const [selectedEvent, setSelectedEvent] = useState<TelemetryEvent | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -70,6 +73,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
 
   const clearFilters = () => {
     setActiveVector('all')
+    setActiveThreat('none')
     setActivePort(null)
     setFocusedActor(null)
     setSelectedEvent(null)
@@ -77,7 +81,8 @@ export function FindingsViewer({ days, telemetry }: Props) {
     setQuery('')
   }
 
-  const hasFilters = activeVector !== 'all' || activePort !== null || focusedActor !== null || query.trim() !== ''
+  const hasFilters =
+    activeVector !== 'all' || activeThreat !== 'none' || activePort !== null || focusedActor !== null || query.trim() !== ''
 
   // Active 3D cityscape matrix synced to selectedDay!
   const activeMatrix = useMemo(() => {
@@ -93,16 +98,31 @@ export function FindingsViewer({ days, telemetry }: Props) {
     return telemetry.events.filter(ev => {
       if (selectedDay && ev.day !== selectedDay) return false
       if (activeVector !== 'all' && ev.vector !== activeVector) return false
+      if (activeThreat === 'any' && (!ev.threatTags || ev.threatTags.length === 0)) return false
+      if (activeThreat !== 'none' && activeThreat !== 'any' && !ev.threatTags?.includes(activeThreat)) return false
       if (activePort !== null && ev.port !== activePort) return false
       if (focusedActor && ev.actor !== focusedActor) return false
-      if (onlyWithBody && !ev.body && ev.status !== 413) return false
+      if (onlyWithBody && !ev.body && ev.status !== 413 && (!ev.threatTags || ev.threatTags.length === 0)) return false
       if (q) {
-        const hay = `${ev.actor} ${ev.persona} :${ev.port} ${ev.rawPath} ${ev.model} ${ev.toolNames.join(' ')} ${ev.mcpMethod} ${ev.promptPreview} ${ev.body} ${ev.signature}`.toLowerCase()
+        const hay = `${ev.actor} ${ev.persona} :${ev.port} ${ev.rawPath} ${ev.model} ${ev.toolNames.join(' ')} ${ev.mcpMethod} ${(ev.threatTags ?? []).join(' ')} ${ev.promptPreview} ${ev.body} ${ev.signature}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [telemetry.events, selectedDay, activeVector, activePort, focusedActor, onlyWithBody, query])
+  }, [telemetry.events, selectedDay, activeVector, activeThreat, activePort, focusedActor, onlyWithBody, query])
+
+  const threatCounts = useMemo(() => {
+    const counts: Record<string, number> = { any: 0 }
+    for (const ev of telemetry.events) {
+      if (selectedDay && ev.day !== selectedDay) continue
+      const tags = ev.threatTags ?? []
+      if (tags.length > 0) {
+        counts.any += 1
+        for (const t of tags) counts[t] = (counts[t] ?? 0) + 1
+      }
+    }
+    return counts
+  }, [telemetry.events, selectedDay])
 
   // Per-day or all-day vector counts for the filter bar
   const vectorCountsForSelection = useMemo(() => {
@@ -321,6 +341,38 @@ export function FindingsViewer({ days, telemetry }: Props) {
               Reset Filters
             </button>
           )}
+        </div>
+
+        {/* Most Malicious / High-Signal Attack Filter Strip */}
+        <div className={styles.threatBar} role="region" aria-label="Most malicious attack filters">
+          <span className={styles.filterLabel} style={{ color: 'var(--bad)' }}>
+            Malicious Filter:
+          </span>
+          <button
+            type="button"
+            className={styles.threatPill}
+            aria-pressed={activeThreat === 'any'}
+            onClick={() => {
+              setActiveThreat(activeThreat === 'any' ? 'none' : 'any')
+              setActiveTab('ledger')
+            }}
+          >
+            All High-Signal ({fmt(threatCounts.any ?? 0)})
+          </button>
+          {(Object.keys(THREAT_TAG_META) as ThreatTag[]).map(tag => (
+            <button
+              key={tag}
+              type="button"
+              className={styles.threatPill}
+              aria-pressed={activeThreat === tag}
+              onClick={() => {
+                setActiveThreat(activeThreat === tag ? 'none' : tag)
+                setActiveTab('ledger')
+              }}
+            >
+              {THREAT_TAG_META[tag].label} ({fmt(threatCounts[tag] ?? 0)})
+            </button>
+          ))}
         </div>
 
         {/* Hero 3D Cityscape + Live Payload Inspector */}
@@ -600,6 +652,11 @@ export function FindingsViewer({ days, telemetry }: Props) {
                           </td>
                           <td className={`${styles.num} ${statusClass(ev.status)}`}>{ev.status}</td>
                           <td style={{ maxWidth: 360, fontSize: 12 }}>
+                            {(ev.threatTags ?? []).map(tag => (
+                              <span key={tag} className={styles.threatBadge}>
+                                {THREAT_TAG_META[tag]?.short ?? tag.toUpperCase()}
+                              </span>
+                            ))}
                             {ev.toolNames.length > 0 && (
                               <span className={styles.mono} style={{ color: 'var(--bad)', marginRight: 6 }}>
                                 [{ev.toolNames.slice(0, 3).join(', ')}]
