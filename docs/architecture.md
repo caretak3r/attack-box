@@ -2,7 +2,7 @@
 
 Source baseline: `584a658`. Documentation review: 2026-11-22. This describes the current Go implementation and the proposed extension boundaries. It is not a live deployment certification.
 
-Setup: `/Users/rohit/attack-box/docs/operator.md`. Improvement requirements and acceptance cases: `/Users/rohit/attack-box/IMPROVE.md`.
+Setup: `/Users/rohit/attack-box/docs/operator.md`. Improvement proposals were retired from the repository with IMPROVE.md; read them with `git show 9e97fd8b:IMPROVE.md`.
 
 ## Purpose and implementation standard
 
@@ -30,7 +30,7 @@ flowchart LR
     OC --> OL[Local OTLP/JSON traces and metrics]
 ```
 
-The supplied Compose configuration publishes only `127.0.0.1:8443` and `127.0.0.1:8080`. vLLM and Ollama listeners are disabled. Port 8080 redirects to HTTPS port 8443. This configuration does not expose public AI discovery ports. Public 443, 8000, and 11434 are proposed in I01 of `/Users/rohit/attack-box/IMPROVE.md`.
+The supplied Compose configuration publishes only `127.0.0.1:8443` and `127.0.0.1:8080`. vLLM and Ollama listeners are disabled. Port 8080 redirects to HTTPS port 8443. This configuration does not expose public AI discovery ports. Public 443, 8000, and 11434 were proposed in retired IMPROVE.md.
 
 The bait joins the internal Docker network `172.30.0.0/24`. The proxy joins that network and an external bridge. Both containers use UID/GID 65532, read-only root filesystems, dropped capabilities, and no-new-privileges. The override `/Users/rohit/attack-box/compose.gvisor.yaml` selects runsc for both. Host Unix-socket access requires the configured runsc host-UDS support. This access is a deliberate boundary exception.
 
@@ -247,7 +247,7 @@ A heartbeat proves local collection continued at that time. It does not prove co
 
 ## Proposed Go extension contracts
 
-All entries below remain proposals, except the implemented part that the Response state row names. Detailed requirements, resource budgets, dependency order, and adversarial cases V01–V14 are in `/Users/rohit/attack-box/IMPROVE.md`.
+All entries below remain proposals, except the implemented part that the Response state row names. Detailed requirements, resource budgets, dependency order, and adversarial cases V01–V14 were documented in retired IMPROVE.md.
 
 | Area | Required contract before implementation |
 |---|---|

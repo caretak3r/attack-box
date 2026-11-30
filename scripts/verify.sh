@@ -224,19 +224,15 @@ fi
 
 echo
 info "Documentation consistency"
-check "implementation_plan.md exists" test -f implementation_plan.md
-check "REMAINING_WORK.md exists" test -f REMAINING_WORK.md
-check "SECURITY_FIXES.md exists" test -f SECURITY_FIXES.md
-
 # Verify documented environment variables match config
 if [[ -f cmd/attackbox/config.go ]]; then
 	# Extract ATTACKBOX_* from config.go
 	config_vars=$(grep -o 'ATTACKBOX_[A-Z_]*[A-Z]' cmd/attackbox/config.go | sort -u)
 	config_count=$(echo "$config_vars" | wc -l | tr -d ' ')
 
-	# Extract ATTACKBOX_* from implementation_plan.md
-	if [[ -f implementation_plan.md ]]; then
-		doc_vars=$(grep -o 'ATTACKBOX_[A-Z_]*' implementation_plan.md | sort -u)
+	# Extract ATTACKBOX_* from the operator guide
+	if [[ -f docs/operator.md ]]; then
+		doc_vars=$(grep -o 'ATTACKBOX_[A-Z_]*' docs/operator.md | sort -u)
 		doc_count=$(echo "$doc_vars" | wc -l | tr -d ' ')
 
 		# Check that all config vars are documented

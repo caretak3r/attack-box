@@ -4,7 +4,7 @@
 // to the host shipper via a Unix socket.
 //
 // Configuration is read from ATTACKBOX_* environment variables; see the
-// "Process entry point" section of implementation_plan.md. Flags:
+// "Bait command and configuration" section of docs/operator.md. Flags:
 //
 //	-version        print the version and exit
 //	-check-config   validate the environment and exit

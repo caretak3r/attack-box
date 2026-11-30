@@ -239,7 +239,7 @@ cmd_plan() {
   [ -z "$cur" ] || printf '○ the state file already records instance %s: create will refuse until destroy --yes\n' "$cur"
   if [ "$PORTS" != none ]; then
     for p in ${PORTS//,/ }; do
-      published "$p" || printf '○ port %s: compose publishes loopback only (IMPROVE.md I01). Today this is a closed-ingress build; lockdown refuses while port %s is approved.\n' "$p" "$p"
+      published "$p" || printf '○ port %s: compose publishes loopback only. Today this is a closed-ingress build; lockdown refuses while port %s is approved.\n' "$p" "$p"
     done
   fi
   printf '✗ Vultr Firewall filters inbound traffic only (docs.vultr.com: "Outbound traffic is not filtered by Vultr Firewall").\n'

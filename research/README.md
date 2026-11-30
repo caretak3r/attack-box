@@ -1,6 +1,6 @@
 # External Reference Research
 
-`../REMAINING_WORK.md` is the authoritative full requirements-gap checklist for the remaining build and deployment work.
+The retired `REMAINING_WORK.md` and `SECURITY_FIXES.md` checklists are complete. Read them with `git show 4106c7c7:REMAINING_WORK.md` and `git show 70ac1554:SECURITY_FIXES.md`.
 
 Three read-only research agents reviewed primary documentation and public GitHub projects on 2026-11-21. They did not execute downloaded code or contact live infrastructure.
 
@@ -12,9 +12,9 @@ Three read-only research agents reviewed primary documentation and public GitHub
 - `new-relic.md`: ingest-only credentials, Logs/Metric APIs, batching, gzip, backpressure, key rotation and NRQL alerts.
 - `responder-review.md`: independent review of the first responder commit. Fix H1 Unicode bidirectional-mark normalization and H3 per-field declaration bounds before deployment; review the remaining findings.
 - `telemetry-security.md`: independent security review of the first telemetry commit. Fix the High raw-credential leakage finding and all Medium findings before deployment; review Low findings.
-- `server-review.md`: independent snapshot review, subsequently triaged by the host. Its slot-leak and missing-route claims were false; follow only the validated actions in `SECURITY_FIXES.md`.
+- `server-review.md`: independent snapshot review, subsequently triaged by the host. Its slot-leak and missing-route claims were false; the validated actions are complete.
 - `protocol-review.md`: official-client contract mismatches in streaming usage, prompt arrays, Responses fields/cancellation, token embeddings and Ollama management responses. Fix all ten before claiming client compatibility.
-- `main-review.md`: executable lifecycle review covering partial-listener cleanup, unsafe configuration bounds, secret-file permissions and healthcheck userinfo. Follow the validated fixes in `SECURITY_FIXES.md`.
+- `main-review.md`: executable lifecycle review covering partial-listener cleanup, unsafe configuration bounds, secret-file permissions and healthcheck userinfo. The validated fixes are complete.
 - `secret-review.md`: shared scrubber audit and host-observed failing/passing test evidence. Fix priority bypasses while preserving valid JSON and all genuine canary shapes.
 - `secret-rereview.md`: second-pass review after the structure-aware rewrite. Reopens schema-exemption, folded-credential, cookie, Bearer/Digest and boolean/null issues; do not accept the earlier all-fixed claim without closing these.
 - `new-relic-hardening-review.md`: second-pass telemetry review. Four remaining issues cover blocking JSONLog fan-out, nested URL encoding, recovered-error metrics and retry-cap accounting.

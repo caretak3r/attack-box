@@ -2,7 +2,7 @@
 
 Source baseline: `584a658`. Documentation review: 2026-11-22. No live VPS or gVisor verification was performed for this documentation update.
 
-Architecture: `/Users/rohit/attack-box/docs/architecture.md`. Proposed improvements and deployment gates: `/Users/rohit/attack-box/IMPROVE.md`.
+Architecture: `/Users/rohit/attack-box/docs/architecture.md`. Improvement proposals were retired from the repository with IMPROVE.md; read them with `git show 9e97fd8b:IMPROVE.md`.
 
 Service ecosystem and monitoring: `/Users/rohit/attack-box/docs/service-ecosystem.md`. That document includes a later host snapshot and a proposed instrumentation setup; it does not certify complete monitoring.
 
@@ -54,7 +54,7 @@ Inspect the `probe` stream and its `declarations` array. Diagnostic fields start
 
 Build runtime services with the Go version in `/Users/rohit/attack-box/go.mod` or later. The repository supplies the bait and shipper binaries. The shipper binary also supplies stdin adapter modes. The proposed analysis job and typed response planner are not implemented services.
 
-The supplied Compose setup publishes proxy ports only on host loopback: `127.0.0.1:8443` for TLS and `127.0.0.1:8080` for a redirect. It enables the OpenAI persona only. Public 443, vLLM 8000, and Ollama 11434 require the coordinated I01 change in `/Users/rohit/attack-box/IMPROVE.md`. Opening the provider firewall alone does not enable them.
+The supplied Compose setup publishes proxy ports only on host loopback: `127.0.0.1:8443` for TLS and `127.0.0.1:8080` for a redirect. It enables the OpenAI persona only. Public 443, vLLM 8000, and Ollama 11434 were proposed in retired IMPROVE.md. Opening the provider firewall alone does not enable them.
 
 Use a disposable Ubuntu 24.04 VPS in a separate provider project. Keep public ingress closed during setup and private validation. Keep a tested provider-console recovery path. Do not place personal keys, production data, or production account credentials on the VPS.
 
@@ -148,7 +148,7 @@ The binary supports `-version` and `-stdin-stream runtime|egress`. It does not h
 
 Both ID values must match `^[a-z0-9][a-z0-9._-]{0,62}$`. Use a new deployment ID when you rebuild the sensor.
 
-Socket paths must be absolute, at most 107 bytes, and contain no NUL. Use distinct paths. Current byte-setting parsing silently falls back to defaults for non-integer input; it rejects parsed out-of-range integers. Check the effective configuration carefully. Strict deployment-manifest validation is proposed in `/Users/rohit/attack-box/IMPROVE.md`.
+Socket paths must be absolute, at most 107 bytes, and contain no NUL. Use distinct paths. Current byte-setting parsing silently falls back to defaults for non-integer input; it rejects parsed out-of-range integers. Check the effective configuration carefully. Strict deployment-manifest validation was proposed in retired IMPROVE.md.
 
 ## VPS preparation and install
 
@@ -297,7 +297,7 @@ Do not draw these conclusions:
 
 A service change must update `/Users/rohit/attack-box/docs/architecture.md` and this guide in the same change. Record binary/build commands, protocol/schema version, inputs and outputs, all flags and environment defaults, validation rules, UID, secrets, network access, resource limits, storage and retention, health, shutdown, replay/loss behavior, installation, recovery, rollback, and tests.
 
-Mark future settings and binaries as proposed until implemented. The Go analysis job, typed response plans, public discovery profile, protected loss accounting, and adversarial acceptance suite in `/Users/rohit/attack-box/IMPROVE.md` remain future work. Do not substitute a successful build or static script test for the deployment checks above.
+Mark future settings and binaries as proposed until implemented. The Go analysis job, typed response plans, public discovery profile, protected loss accounting, and adversarial acceptance suite were documented in retired IMPROVE.md. Do not substitute a successful build or static script test for the deployment checks above.
 
 ## Live evidence and delivery
 

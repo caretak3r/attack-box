@@ -258,5 +258,5 @@ The bait expects the socket to exist before container start. If the shipper is n
 
 - Main design: `research/host-shipper-design.md`
 - Threat model corrections: `research/host-shipper-threat-review.md`
-- Implementation plan: `implementation_plan.md`
+- Architecture: `docs/architecture.md`
 - Chainguard Images: https://github.com/chainguard-images/images
