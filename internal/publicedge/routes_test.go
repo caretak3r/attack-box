@@ -91,11 +91,14 @@ func TestGatewayPatternRoutes(t *testing.T) {
 		{8188, "POST", "/api/userdata/run.sh", "echo x", "/api/userdata/{file}", 200, `"run.sh"`},
 		{8188, "POST", "/userdata/workflows%2Fa.json", "{}", "/userdata/{file}", 200, `"workflows/a.json"`},
 		{8188, "POST", "/api/userdata/..%2F..%2Fx", "", "/api/userdata/{file}", 403, ""},
-		// One trailing slash is a valid target; other unclean targets are not.
+		// One trailing slash is a valid target. Other unclean targets and CONNECT get the unmatched answer of the port.
 		{8000, "POST", "/mcp/", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, "/mcp", 200, `"result":{}`},
 		{3000, "GET", "/nope/", "", "/unmatched", 404, `{"detail":"Not Found"}`},
-		{3000, "GET", "//nope", "", "/unmatched", 400, "invalid request target"},
-		{3000, "GET", "/a/../nope", "", "/unmatched", 400, "invalid request target"},
+		{3000, "GET", "//nope", "", "/unmatched", 404, `{"detail":"Not Found"}`},
+		{3000, "GET", "/a/../nope", "", "/unmatched", 404, `{"detail":"Not Found"}`},
+		{11434, "GET", "/a/../nope", "", "/unmatched", 404, "404 page not found"},
+		{8188, "CONNECT", "/", "", "/unmatched", 404, "404: Not Found"},
+		{3000, "CONNECT", "/", "", "/unmatched", 400, "Invalid HTTP request received."}, // uvicorn's parser rejects CONNECT
 	} {
 		t.Run(fmt.Sprintf("%d %s %s %d", tc.port, tc.method, tc.target, tc.status), func(t *testing.T) {
 			spans := tracetest.NewSpanRecorder()
@@ -147,6 +150,41 @@ func TestGatewayPatternRoutes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// net/http writes its own reply to a request that it cannot parse. A uvicorn or Tornado port sends that server's reply.
+func TestParseErrorReplyMatchesTheProduct(t *testing.T) {
+	const headers = "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n"
+	uvicorn := regexp.MustCompile(`^HTTP/1\.1 400 Bad Request\r\ndate: [A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT\r\nserver: uvicorn\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 30\r\nconnection: close\r\n\r\nInvalid HTTP request received\.$`)
+	for _, goReply := range []string{
+		"HTTP/1.1 400 Bad Request" + headers + "400 Bad Request",
+		"HTTP/1.1 400 Bad Request: missing required Host header" + headers + "400 Bad Request: missing required Host header",
+		"HTTP/1.1 431 Request Header Fields Too Large" + headers + "431 Request Header Fields Too Large",
+		"HTTP/1.1 501 Not Implemented" + headers + "Unsupported transfer encoding",
+	} {
+		for _, port := range []int{3000, 4000, 8000} {
+			if got := ParseErrorReply(port, []byte(goReply)); !uvicorn.Match(got) {
+				t.Errorf("port %d: %q", port, got)
+			}
+		}
+		if got := string(ParseErrorReply(8888, []byte(goReply))); got != "HTTP/1.1 400 Bad Request\r\n\r\n" {
+			t.Errorf("port 8888: %q", got)
+		}
+		for _, port := range []int{80, 443, 1234, 8080, 8188, 11434} {
+			if got := ParseErrorReply(port, []byte(goReply)); got != nil {
+				t.Errorf("port %d replaced the net/http reply with %q", port, got)
+			}
+		}
+	}
+	// A handler's own 400 and TLS records stay as they are.
+	for _, p := range []string{
+		"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nDate: Mon, 30 Nov 2026 02:13:07 GMT\r\nContent-Length: 30\r\n\r\n" + gatewayUvicornInvalid,
+		"\x17\x03\x03\x00\x20",
+	} {
+		if got := ParseErrorReply(3000, []byte(p)); got != nil {
+			t.Errorf("replaced %q", p)
+		}
 	}
 }
 

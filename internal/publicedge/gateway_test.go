@@ -129,7 +129,7 @@ func TestGatewayRejectsInvalidRequest(t *testing.T) {
 func TestGatewayDoesNotRedirectUntrustedTargets(t *testing.T) {
 	w := httptest.NewRecorder()
 	NewGateway(nil).ServeHTTP(w, httptest.NewRequest("GET", "/v1//models?note=synthetic-marker", nil))
-	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || strings.Contains(w.Body.String(), "synthetic-marker") {
+	if w.Code != http.StatusNotFound || w.Header().Get("Location") != "" || strings.Contains(w.Body.String(), "synthetic-marker") {
 		t.Fatal("noncanonical target was redirected or reflected")
 	}
 }

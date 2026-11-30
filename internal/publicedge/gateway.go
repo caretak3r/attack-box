@@ -295,7 +295,13 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 		clean = strings.TrimSuffix(clean, "/")
 	}
 	if r.Method == http.MethodConnect || r.URL.IsAbs() || clean == "" || clean[0] != '/' || path.Clean(clean) != clean {
-		gatewayReply(w, http.StatusBadRequest, "text/plain; charset=utf-8", "invalid request target\n")
+		// No product route takes such a target, and the gateway never acts as a proxy.
+		if r.Method == http.MethodConnect && persona.server == "uvicorn" { // uvicorn's parser rejects CONNECT
+			w.Header().Set("Connection", "close")
+			gatewayReply(w, http.StatusBadRequest, "text/plain; charset=utf-8", gatewayUvicornInvalid)
+		} else {
+			persona.answerNotFound(w, r)
+		}
 		return
 	}
 	f, label, deployment := gatewayResolve(clean)
@@ -356,10 +362,8 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 		} else if get && gatewayProbe(r) == "env_file" {
 			route = "/.env"
 			gatewayEnvFile(w, r)
-		} else if persona.notFound != nil {
-			persona.notFound(w, r)
 		} else {
-			gatewayReply(w, http.StatusNotFound, "text/plain; charset=utf-8", "404 page not found\n")
+			persona.answerNotFound(w, r)
 		}
 		return
 	}

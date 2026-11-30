@@ -1,6 +1,7 @@
 package publicedge
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
@@ -209,6 +210,41 @@ func (p gatewayPersona) route(r *http.Request) (http.HandlerFunc, string) {
 		return nil, ""
 	}
 	return h.ServeHTTP, strings.TrimSuffix(pattern[strings.IndexByte(pattern, ' ')+1:], "{$}")
+}
+
+// answerNotFound answers as the product answers a target that matches none of its routes.
+func (p gatewayPersona) answerNotFound(w http.ResponseWriter, r *http.Request) {
+	if p.notFound != nil {
+		p.notFound(w, r)
+		return
+	}
+	gatewayReply(w, http.StatusNotFound, "text/plain; charset=utf-8", "404 page not found\n")
+}
+
+// gatewayUvicornInvalid is uvicorn's answer to a request that its parser rejects, recorded from uvicorn 0.35.0 with httptools.
+const gatewayUvicornInvalid = "Invalid HTTP request received."
+
+// goParseErrorHeaders follow the status line of each reply that net/http writes itself to a request it cannot parse.
+var goParseErrorHeaders = []byte("\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n")
+
+// ParseErrorReply returns the reply that the product on port sends in place of p, when p is net/http's own reply to a
+// request that it cannot parse. It returns nil for any other write and for a product without a recorded reply:
+// Ollama is a Go server, and the aiohttp reply repeats the bad request. The Tornado reply is from Tornado 6.5.2.
+func ParseErrorReply(port int, p []byte) []byte {
+	if !bytes.HasPrefix(p, []byte("HTTP/1.1 ")) {
+		return nil
+	}
+	if i := bytes.IndexByte(p, '\r'); i < 0 || !bytes.HasPrefix(p[i:], goParseErrorHeaders) {
+		return nil
+	}
+	switch server := gatewayPersonas[port].server; {
+	case server == "uvicorn":
+		return []byte("HTTP/1.1 400 Bad Request\r\ndate: " + time.Now().UTC().Format(http.TimeFormat) + "\r\nserver: uvicorn\r\n" +
+			"content-type: text/plain; charset=utf-8\r\ncontent-length: " + strconv.Itoa(len(gatewayUvicornInvalid)) + "\r\nconnection: close\r\n\r\n" + gatewayUvicornInvalid)
+	case strings.HasPrefix(server, "TornadoServer/"):
+		return []byte("HTTP/1.1 400 Bad Request\r\n\r\n")
+	}
+	return nil
 }
 
 var gatewayIdentifierRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)

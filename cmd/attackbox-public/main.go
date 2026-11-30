@@ -317,6 +317,17 @@ func (c *limitedConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Write sends the product's own reply in place of the reply that net/http writes itself to a request it cannot parse.
+func (c *limitedConn) Write(p []byte) (int, error) {
+	if reply := publicedge.ParseErrorReply(c.port, p); reply != nil {
+		if _, err := c.Conn.Write(reply); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
 func (c *limitedConn) Close() error {
 	err := c.Conn.Close()
 	c.once.Do(func() { <-c.slots })

@@ -329,7 +329,11 @@ func TestPlainListenerReportsItsPort(t *testing.T) {
 		_, _ = io.WriteString(conn, payload)
 		if payload != "" {
 			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			_, _ = io.Copy(io.Discard, conn) // wait until the server gives up on the bytes
+			// net/http cannot parse the bytes; port 8000 answers as uvicorn does and closes.
+			reply, _ := io.ReadAll(conn)
+			if r := string(reply); !strings.HasPrefix(r, "HTTP/1.1 400 Bad Request\r\ndate: ") || !strings.HasSuffix(r, "\r\nserver: uvicorn\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 30\r\nconnection: close\r\n\r\nInvalid HTTP request received.") {
+				t.Errorf("port 8000 answered a malformed request with %q", reply)
+			}
 		}
 		_ = conn.Close()
 	}
