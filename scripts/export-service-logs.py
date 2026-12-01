@@ -252,6 +252,26 @@ def main():
     if not own_ips:
         sys.exit('Pass --own <operator_ip> --own <host_ip>')
 
+    # Pre-scan to exclude any IP that sent operator/acceptance/deploy-test traffic
+    req_dir = args.archive / 'var/lib/attackbox-public-capture/requests'
+    for f in sorted(req_dir.glob('capture-*.jsonl')):
+        with f.open('rb') as fh:
+            for line in fh:
+                row = json.loads(line)
+                try:
+                    ip = ipaddress.ip_address(row.get('peer', ''))
+                except ValueError:
+                    continue
+                ua = str(row.get('user_agent', '') or '')
+                hdrs = row.get('headers') or {}
+                if isinstance(hdrs, dict):
+                    for k, v in hdrs.items():
+                        if k.lower() == 'user-agent':
+                            ua = ', '.join(v) if isinstance(v, list) else str(v)
+                body = str(row.get('body', '') or '')
+                if 'attackbox-deploy-test' in ua.lower() or 'attackbox-operator-acceptance' in ua.lower() or 'operator/check' in body.lower():
+                    own_ips.add(ip)
+
     http_rows = export_http_gateway(args.archive, own_ips, args.out / 'http-gateway')
     otel_rows = export_otel_connections(args.archive, own_ips, args.out / 'otel-connections')
     falco_rows = export_falco(args.archive, args.out / 'falco')
@@ -283,11 +303,13 @@ def main():
     for path, desc, cnt, sz in otel_rows:
         readme.append(f'| [{path}]({path}) | {desc} | {cnt:,} | {fmt_size(sz)} |')
 
+    falco_days = [path.removeprefix('falco/falco-').removesuffix('.jsonl') for path, _, _, _ in falco_rows]
+    falco_range = f' ({falco_days[0]} to {falco_days[-1]} UTC)' if falco_days else ''
     readme += [
         '',
         '## 3. Host Runtime Security Logs (`falco/`)',
         '',
-        'Falco host syscall and container runtime security alerts (Nov 25–29 UTC).',
+        f'Falco host syscall and container runtime security alerts{falco_range}.',
         '',
         '| Log File | Coverage | Records | Size |',
         '|---|---|---:|---:|',

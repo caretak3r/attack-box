@@ -1523,3 +1523,4 @@
 {"time":"2026-11-29T23:49:27.132441Z","actor":"actor-f85af56845","port":80,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-29T23:49:28.036627Z","actor":"actor-f85af56845","port":80,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-29T23:51:30.807578Z","actor":"actor-5a74d22a8f","port":8188,"outcome":"no_data","tls_sni":"unknown"}
+{"time":"2026-11-29T23:58:51.183002Z","actor":"actor-5a74d22a8f","port":8188,"outcome":"no_request","tls_sni":"unknown"}

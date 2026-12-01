@@ -1093,8 +1093,8 @@ export function FindingsViewer({ days, telemetry }: Props) {
                   </a>
                 </h3>
                 <p>
-                  20,559 HTTP requests split across all 10 decoy services (Ollama, LiteLLM, Open WebUI, vLLM, LocalAI,
-                  ComfyUI, LM Studio, Jupyter, HTTP/HTTPS), 1,944 OTel pre-HTTP TCP/TLS spans, and 3,868 Falco runtime
+                  34,270 HTTP requests split across all 10 decoy services (Ollama, LiteLLM, Open WebUI, vLLM, LocalAI,
+                  ComfyUI, LM Studio, Jupyter, HTTP/HTTPS), 4,004 OTel pre-HTTP TCP/TLS spans, and 3,868 Falco runtime
                   alerts.
                 </p>
               </div>
