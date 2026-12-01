@@ -45,6 +45,25 @@ Consolidated defensive research telemetry captured from the public AttackBox hon
 | 2026-11-25 | 156 | 44 | 61 | [Daily report](2026-11-25/README.md) · [map.json](2026-11-25/map.json) |
 | 2026-11-24 | — | — | — | [Initial host report](2026-11-24/README.md) |
 
+## Deep-Dive Threat Actor Dossiers
+
+Beginning-to-end educational dossiers for ten distinct public threat actors (internal, loopback, and operator-test traffic excluded):
+
+| Actor Nickname | Anonymized ID | Threat Class | Dossier |
+|---|---|---|---|
+| **Actor-AgentSwarm** | `actor-2dfe4f37ab` | Multi-Agent Coding & Shell Swarm | [agent-swarm.md](actors/agent-swarm.md) |
+| **Actor-PipeFuzzer** | `actor-5a74d22a8f` | 4-Day ComfyUI + Open WebUI Pipe Fuzzer | [pipe-fuzzer.md](actors/pipe-fuzzer.md) |
+| **Actor-GraphHunter** | `actor-a2221c8d1b` | Autonomous Pentest Agent / 413 | [graph-hunter.md](actors/graph-hunter.md) |
+| **Actor-ShellScholar** | `actor-332c95e0cd` | Autonomous Shell Agent (Ollama) | [shell-scholar.md](actors/shell-scholar.md) |
+| **Actor-PwnFunc** | `actor-0071131cf1` | ComfyUI + Open WebUI RCE | [pwn-func.md](actors/pwn-func.md) |
+| **Actor-ShellNode** | `actor-1ae6294727` | ComfyUI ShellCodeNode RCE | [shell-node.md](actors/shell-node.md) |
+| **Actor-ProtoSmuggler** | `actor-30a73cc272` | React RSC Prototype Pollution | [proto-smuggler.md](actors/proto-smuggler.md) |
+| **Actor-ReadmeScraper** | `actor-6d3307ac59` | Forced Tool-Call File Inspection | [readme-scraper.md](actors/readme-scraper.md) |
+| **Actor-ArtexScout** | `actor-e8c2c6da15` | Artex AI Gateway Harvester | [artex-scout.md](actors/artex-scout.md) |
+| **Actor-PromptBreaker** | `actor-1a9840b72d` | Prompt Injection & Fingerprint | [prompt-breaker.md](actors/prompt-breaker.md) |
+| **Actor-MCPCrawler** | `actor-c69310b5e7` | MCP JSON-RPC Tool Enumeration | [mcp-crawler.md](actors/mcp-crawler.md) |
+| **Actor-IdentityAuditor** | `actor-e5f88e5931` | Multi-Day Anti-Honeypot Probe | [identity-auditor.md](actors/identity-auditor.md) |
+
 ## Deep-Dive Peer Journeys
 
 These case reports follow one anonymized TCP peer at a time with a chronological request-by-request ledger:

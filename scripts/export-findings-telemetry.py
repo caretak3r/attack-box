@@ -326,6 +326,25 @@ def main():
     if not files:
         sys.exit(f'No capture files found in {args.archive}')
 
+    # Pre-scan to exclude any IP that sent operator/acceptance/deploy-test traffic
+    for f in files:
+        with f.open('rb') as fh:
+            for line in fh:
+                row = json.loads(line)
+                try:
+                    ip = ipaddress.ip_address(row.get('peer', ''))
+                except ValueError:
+                    continue
+                ua = str(row.get('user_agent', '') or '')
+                hdrs = row.get('headers') or {}
+                if isinstance(hdrs, dict):
+                    for k, v in hdrs.items():
+                        if k.lower() == 'user-agent':
+                            ua = ', '.join(v) if isinstance(v, list) else str(v)
+                body = str(row.get('body', '') or '')
+                if 'attackbox-deploy-test' in ua.lower() or 'attackbox-operator-acceptance' in ua.lower() or 'operator/check' in body.lower():
+                    own_ips.add(ip)
+
     host_sec = load_host_security_totals()
     salt = hashlib.sha256(b'attackbox-public-telemetry-v1').digest()
     raw_peer_to_hash = {}

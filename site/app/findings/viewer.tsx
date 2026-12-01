@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { journeys } from './journeys'
+import { actorDossiers } from './actors/actors'
 import { ThreatLandscape3D } from './ThreatLandscape3D'
 import {
   THREAT_TAG_META,
@@ -20,7 +21,7 @@ type Props = {
   telemetry: TelemetryDataset
 }
 
-type ActiveTab = 'ledger' | 'vectors' | 'campaigns' | 'archive'
+type ActiveTab = 'ledger' | 'dossiers' | 'vectors' | 'campaigns' | 'archive'
 
 function fmt(n: number): string {
   return n.toLocaleString('en-US')
@@ -547,6 +548,15 @@ export function FindingsViewer({ days, telemetry }: Props) {
             type="button"
             role="tab"
             className={styles.tabBtn}
+            aria-selected={activeTab === 'dossiers'}
+            onClick={() => setActiveTab('dossiers')}
+          >
+            Actor Dossiers ({actorDossiers.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={styles.tabBtn}
             aria-selected={activeTab === 'vectors'}
             onClick={() => setActiveTab('vectors')}
           >
@@ -723,6 +733,38 @@ export function FindingsViewer({ days, telemetry }: Props) {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: Individual Threat Actor Dossiers */}
+        {activeTab === 'dossiers' && (
+          <div className={styles.tabPanel}>
+            <p className={styles.subtitle} style={{ marginTop: 0, marginBottom: 14 }}>
+              Beginning-to-end educational dossiers for ten distinct public threat actors (internal, loopback, and
+              operator-test traffic excluded). Open any dossier for full timelines, Mermaid attack flows, payload
+              walkthroughs, and defensive takeaways.
+            </p>
+            <div className={styles.journeyGrid}>
+              {actorDossiers.map(d => (
+                <div key={d.slug} className={styles.journeyCard}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span className={styles.threatBadge}>{d.threatClass}</span>
+                    <span className={styles.mono} style={{ fontSize: 11, color: 'var(--muted)' }}>
+                      {d.days} · {fmt(d.requests)} reqs · {d.ports}
+                    </span>
+                  </div>
+                  <h3>
+                    <Link href={`/findings/actors/${d.slug}/`} className={styles.linkBtn}>
+                      {d.nickname} · {d.archetype} →
+                    </Link>
+                  </h3>
+                  <p style={{ marginTop: 6 }}>{d.summary}</p>
+                  <div className={styles.mono} style={{ fontSize: 11, color: 'var(--dim)', marginTop: 8 }}>
+                    Anonymized ID: {d.actorId}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
