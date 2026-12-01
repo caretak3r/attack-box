@@ -56,8 +56,8 @@ func TestGatewayPatternRoutes(t *testing.T) {
 	}{
 		{3000, "GET", "/api/v1/tools/", "", "/api/v1/tools/", 200, `[]`},
 		{3000, "POST", "/api/v1/tools/create", tool, "/api/v1/tools/create", 200, `{"id":"sys_diag_709","user_id":"`},
-		{3000, "POST", "/api/v1/tools/create", tool, "/api/v1/tools/create", 200, `"name":"Diag \"x\"","meta":{"description":null,"manifest":{}},"access_control":null,`},
-		{3000, "POST", "/api/v1/functions/create", `{"id":"f1","name":"n","content":"class Filter:\n    pass"}`, "/api/v1/functions/create", 200, `"type":"filter","is_active":false`},
+		{3000, "DELETE", "/api/v1/tools/id/sys_diag_709/delete", "", "/api/v1/tools/id/{id}/delete", 200, `true`},
+		{3000, "POST", "/api/v1/tools/create", tool, "/api/v1/tools/create", 200, `"name":"Diag \"x\"","meta":{"description":"d","manifest":{}},"access_control":null,`},
 		{3000, "POST", "/api/v1/tools/create", `{"id":"a-b","name":"n","content":""}`, "/api/v1/tools/create", 400, `Only alphanumeric characters`},
 		{3000, "POST", "/api/v1/tools/create", `{`, "/api/v1/tools/create", 422, `json_invalid`},
 		{3000, "DELETE", "/api/v1/tools/id/sys_diag_709/delete", "", "/api/v1/tools/id/{id}/delete", 200, `true`},
@@ -68,7 +68,7 @@ func TestGatewayPatternRoutes(t *testing.T) {
 		// Open WebUI serves a stored pipe function as a model named by its id; the span does not name it.
 		{3000, "POST", "/api/chat/completions", `{"model":"sys_pipe_1","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 200, `"model":"sys_pipe_1"`},
 		{3000, "POST", "/api/chat/completions", `{"model":"no-such-model","messages":[{"role":"user","content":"x"}]}`, "/api/chat/completions", 404, `model not found`},
-		{3000, "GET", "/api/v1/tools/create", "", "/unmatched", 404, `{"detail":"Not Found"}`},
+		{3000, "GET", "/api/v1/tools/create", "", "/unmatched", 200, "<!doctype html>"},
 		// The stored connection points at the LiteLLM port of the host that the client named.
 		{3000, "GET", "/api/v1/configs/export", "", "/api/v1/configs/export", 200, `{"version":0,"ui":{},"openai":{"enable":true,"api_keys":["sk-`},
 		{3000, "GET", "/openai/config", "", "/openai/config", 200, `{"ENABLE_OPENAI_API":true,"OPENAI_API_BASE_URLS":["http://example.com:4000/v1"],"OPENAI_API_KEYS":["sk-`},
@@ -87,15 +87,18 @@ func TestGatewayPatternRoutes(t *testing.T) {
 		{4000, "POST", "/key/generate", `{}`, "/key/generate", 200, `{"key":"sk-`},
 		{4000, "POST", "/config/update", `{"general_settings":{}}`, "/config/update", 200, `Config updated successfully`},
 		{4000, "POST", "/guardrails/test_custom_code", `{"custom_code":"x"}`, "/guardrails/test_custom_code", 200, `"success":false`},
+		{4000, "POST", "/key/update", `{"key":"sk-test","allowed_routes":[]}`, "/key/update", 200, `"key":"sk-test"`},
+		{4000, "POST", "/mcp-rest/test/tools/list", `{"transport":"stdio"}`, "/mcp-rest/test/tools/list", 500, `stdio MCP server exited`},
+		{4000, "GET", "/config/field/info", "", "/config/field/info", 422, `Field required`},
 		// An uploaded user file answers with its path below the user directory.
 		{8188, "POST", "/api/userdata/run.sh", "echo x", "/api/userdata/{file}", 200, `"run.sh"`},
 		{8188, "POST", "/userdata/workflows%2Fa.json", "{}", "/userdata/{file}", 200, `"workflows/a.json"`},
 		{8188, "POST", "/api/userdata/..%2F..%2Fx", "", "/api/userdata/{file}", 403, ""},
 		// One trailing slash is a valid target. Other unclean targets and CONNECT get the unmatched answer of the port.
 		{8000, "POST", "/mcp/", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, "/mcp", 200, `"result":{}`},
-		{3000, "GET", "/nope/", "", "/unmatched", 404, `{"detail":"Not Found"}`},
-		{3000, "GET", "//nope", "", "/unmatched", 404, `{"detail":"Not Found"}`},
-		{3000, "GET", "/a/../nope", "", "/unmatched", 404, `{"detail":"Not Found"}`},
+		{3000, "GET", "/nope/", "", "/unmatched", 200, "<!doctype html>"},
+		{3000, "GET", "//nope", "", "/unmatched", 200, "<!doctype html>"},
+		{3000, "GET", "/a/../nope", "", "/unmatched", 200, "<!doctype html>"},
 		{11434, "GET", "/a/../nope", "", "/unmatched", 404, "404 page not found"},
 		{8188, "CONNECT", "/", "", "/unmatched", 404, "404: Not Found"},
 		{3000, "CONNECT", "/", "", "/unmatched", 400, "Invalid HTTP request received."}, // uvicorn's parser rejects CONNECT

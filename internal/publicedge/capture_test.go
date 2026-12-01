@@ -26,7 +26,8 @@ func TestCaptureRecordsRawTargetLocally(t *testing.T) {
 	r := httptest.NewRequest("GET", "/.env?key=fixture-secret", nil)
 	r.RemoteAddr = "[::ffff:203.0.113.9]:4242"
 	r.Header.Set("User-Agent", "scanner/1.0\x1b[31m")
-	g.ServeHTTP(httptest.NewRecorder(), r)
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
 
 	f, err := os.Open(filepath.Join(dir, "capture-20261125.jsonl"))
 	if err != nil {
@@ -57,6 +58,9 @@ func TestCaptureRecordsRawTargetLocally(t *testing.T) {
 	}
 	if len(got.Headers) == 0 {
 		t.Fatal("expected headers, got none")
+	}
+	if len(got.Loot) != 1 || !strings.HasPrefix(got.Loot[0], "sk-") || !strings.Contains(w.Body.String(), "OPENAI_API_KEY="+got.Loot[0]+"\n") {
+		t.Fatalf("loot = %q, want the key of the answer", got.Loot)
 	}
 	if rec, drop := c.Counts(); rec != 1 || drop != 0 {
 		t.Fatalf("counts = %d/%d", rec, drop)

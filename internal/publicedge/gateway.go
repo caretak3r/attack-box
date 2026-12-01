@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,8 +65,17 @@ func gatewayModelName(s string, local bool) (string, bool) {
 	return "", false
 }
 
-// gatewayRequestModel resolves the deployment path and the body model; either one must be listed. No model means the default.
+// gatewayRequestModel resolves the deployment path and the body model; either one must be listed.
+// llama.cpp (port 8080) accepts any model name and answers with its loaded model.
 func gatewayRequestModel(r *http.Request, obj map[string]json.RawMessage) (string, bool) {
+	port := requestPort(r)
+	if port == 8080 {
+		owner := requestPersona(r).owner
+		if owner == "" {
+			owner = gatewayModel
+		}
+		return owner, true
+	}
 	local := requestPersona(r).local
 	model := gatewayModel
 	if d := r.PathValue("deployment"); d != "" {
@@ -227,7 +235,7 @@ func gatewayName(s string) bool {
 
 func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 	ctx, span := g.tracer.Start(baggage.ContextWithoutBaggage(req.Context()), "public.request", trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindServer))
-	r := req.WithContext(ctx)
+	r := req.WithContext(context.WithValue(ctx, gatewayLootKey{}, new([]string)))
 	w := &gatewayWriter{ResponseWriter: base}
 	route := "/unmatched"
 	var counted *gatewayBodyCounter
@@ -522,6 +530,15 @@ func gatewayReadObject(r *http.Request) (map[string]json.RawMessage, int) {
 }
 
 func gatewayModels(w http.ResponseWriter, r *http.Request) {
+	port := requestPort(r)
+	if port == 8080 {
+		gatewayLlamaCppModels(w, r)
+		return
+	}
+	if port == 8188 {
+		gatewayComfyModels(w, r)
+		return
+	}
 	persona := requestPersona(r)
 	var entries []string
 	for _, m := range gatewayModelList {
@@ -611,11 +628,9 @@ const gatewayNoModel = `{"error":{"message":"model not found","type":"not_found_
 const gatewayNoKey = `{"error":{"message":"No API key provided. Send it in the Authorization header as a Bearer token.","type":"authentication_error"}}`
 
 // gatewayEnvFile answers an env-file probe with a fake key and the base URL the client used. The key is not valid anywhere.
-// It depends on the peer and is recorded on the span, so a later request that presents it shows who fetched it.
+// It depends on the peer and is recorded on the span and in the capture, so a later request that presents it shows who fetched it.
 func gatewayEnvFile(w http.ResponseWriter, r *http.Request) {
-	sum := gatewayPeerSecret(r, "")
-	s := strings.NewReplacer("-", "A", "_", "B").Replace(base64.RawURLEncoding.EncodeToString(sum[:]))
-	key := "sk-" + s[:20] + "T3BlbkFJ" + s[20:40]
+	key, _ := gatewayEnvSecret(r, "OPENAI_API_KEY")
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("attackbox.canary.key", key))
 	body := "APP_ENV=production\nOPENAI_API_KEY=" + key + "\n"
 	if gatewayHost(r.Host) {

@@ -52,6 +52,7 @@ type captureRecord struct {
 	Status        int         `json:"status"`
 	Probe         string      `json:"probe,omitempty"`
 	ChatACK       string      `json:"chat_ack,omitempty"`
+	Loot          []string    `json:"loot,omitempty"` // fake secrets that the answer handed out
 	Port          int         `json:"port,omitempty"`
 	Proto         string      `json:"proto,omitempty"`
 	Headers       [][2]string `json:"headers,omitempty"`
@@ -91,6 +92,9 @@ func (c *Capture) Record(r *http.Request, route string, status int, probe string
 		Time: c.now().UTC().Format(time.RFC3339Nano), Peer: clip(peer, captureHeader), Method: clip(r.Method, 32),
 		Target: clip(r.RequestURI, captureTarget), Host: clip(r.Host, captureHeader), UserAgent: clip(r.UserAgent(), captureHeader),
 		Route: route, Status: status, Probe: probe, Port: requestPort(r), Proto: clip(r.Proto, 16),
+	}
+	if l, ok := r.Context().Value(gatewayLootKey{}).(*[]string); ok && len(*l) > 0 {
+		rec.Loot = *l
 	}
 
 	type headerPair struct {

@@ -250,6 +250,15 @@ Check the evidence files on the host for recent activity. Use the console (`cmd/
 The shipper attempts the report at startup and every 30 seconds. It sends no more than 40 rows per write. The shipper reports each final verdict for up to 20 report intervals. A new verdict starts a new interval count.
 
 Use `shipper_boot`, `role`, and `boot` to identify a boot report. `loss_scope=committed` excludes remote delivery. If `loss=unknown`, read `loss_reason` before interpreting the counters. Then check queue backlog separately.
+
+### Canary reuse
+
+Run `scripts/canary-reuse.py` to find where attackers reuse the fake secrets that the gateway gave them. The script reads capture files and shows each time a client sends back a loot value.
+
+The script finds loot values in these places: HTTP header values, request targets (the URL path and query), request bodies, and JWT signatures (HS256 tokens signed with a loot value).
+
+By default, the script reads all capture files in `~/.local/share/attackbox-evidence/var/lib/attackbox-public-capture/requests/`. You can give specific files as arguments. The output shows when and where each loot value was first issued and when and where it was reused. It shows a fingerprint of each value, never the full value. Use `--json` to get JSONL output instead of a text table.
+
 ## Stop, restart, recovery, and rebuild
 
 For a planned stop, close public ingress first, then stop bait, adapters, and shipper. The bait handles SIGTERM within its configured deadline. The shipper checkpoints confirmed remote delivery and preserves unacknowledged records for restart. It does not empty the disk queue on shutdown. Keep systemd stop limits consistent with application deadlines.

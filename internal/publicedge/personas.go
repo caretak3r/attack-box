@@ -59,7 +59,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 	},
 		// Clients that hold a LiteLLM master key also try it on this port. Without a key the path stays vLLM's 404.
 		routes: gatewayRoutes(map[string]http.HandlerFunc{"GET /key/info": gatewayLiteLLMKeyInfo(gatewayVLLMNotFound)})},
-	8080: {local: true, owner: "llamacpp", server: "llama.cpp", notFound: gatewayFixed(404, gatewayJSONUTF8, `{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}`), paths: map[string]http.HandlerFunc{
+	8080: {local: true, owner: gatewayModel, server: "llama.cpp", notFound: gatewayFixed(404, gatewayJSONUTF8, `{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}`), paths: map[string]http.HandlerFunc{
 		"/":       gatewayFixed(200, gatewayHTML, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>llama.cpp - chat</title></head><body><div id="app"></div></body></html>`),
 		"/health": gatewayFixed(200, gatewayJSONUTF8, `{"status":"ok"}`),
 	}},
@@ -81,11 +81,13 @@ var gatewayPersonas = map[int]gatewayPersona{
 		// The paths of the known attack on an open sign-up: store a tool or a function, turn it on, delete it,
 		// and read the provider keys of the administrator's connections.
 		routes: gatewayRoutes(map[string]http.HandlerFunc{
-			"GET /api/v1/tools/{$}":                   gatewayFixed(200, gatewayJSON, `[]`),
+			"GET /api/v1/tools/{$}":                   gatewayOpenWebUIList,
+			"GET /api/v1/tools/list":                  gatewayOpenWebUIList,
 			"GET /api/v1/functions/{$}":               gatewayFixed(200, gatewayJSON, `[]`),
-			"POST /api/v1/tools/create":               gatewayOpenWebUICreate(false),
-			"POST /api/v1/functions/create":           gatewayOpenWebUICreate(true),
-			"DELETE /api/v1/tools/id/{id}/delete":     gatewayFixed(200, gatewayJSON, `true`),
+			"POST /api/v1/tools/create":               gatewayOpenWebUICreate,
+			"GET /api/v1/tools/id/{id}":               gatewayOpenWebUIGet,
+			"POST /api/v1/functions/create":           gatewayOpenWebUICreateFunction,
+			"DELETE /api/v1/tools/id/{id}/delete":     gatewayOpenWebUIDelete,
 			"DELETE /api/v1/functions/id/{id}/delete": gatewayFixed(200, gatewayJSON, `true`),
 			"POST /api/v1/functions/id/{id}/toggle":   gatewayOpenWebUIToggle,
 			"GET /api/v1/configs/export":              gatewayOpenWebUIExportConfig,
@@ -109,11 +111,11 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"GET /key/info":       gatewayLiteLLMKeyInfo(nil), // the port asks for a key first
 			"GET /v1/key/info":    gatewayLiteLLMKeyInfo(nil),
 			"POST /key/generate":  gatewayLiteLLMKey,
-			"POST /config/update": gatewayFixed(200, gatewayJSON, `{"message":"Config updated successfully"}`),
+			"POST /config/update": liteLLMConfigUpdate,
 			// The submitted code is recorded with the request; the answer is the server's own time-out text.
 			"POST /guardrails/test_custom_code": gatewayFixed(200, gatewayJSON, `{"success":false,"result":null,"error":"Execution timeout: code took longer than 5 seconds","error_type":"execution"}`),
 		})},
-	8188: {server: "Python/3.12 aiohttp/3.12.15", notFound: gatewayFixed(404, "text/plain; charset=utf-8", "404: Not Found"), // ComfyUI
+	8188: {server: "Python/3.12 aiohttp/3.12.15", notFound: gatewayFixed(404, "text/plain; charset=utf-8", "404: Not Found"),
 		paths: map[string]http.HandlerFunc{
 			"/":                 gatewayFixed(200, gatewayHTML, gatewayComfyPage),
 			"/system_stats":     gatewayFixed(200, gatewayJSONUTF8, gatewayComfyStats),
@@ -122,14 +124,26 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/api/queue":        gatewayFixed(200, gatewayJSONUTF8, `{"queue_running": [], "queue_pending": []}`),
 			"/history":          gatewayFixed(200, gatewayJSONUTF8, `{}`),
 			"/api/history":      gatewayFixed(200, gatewayJSONUTF8, `{}`),
-			"/prompt":           gatewayFixed(200, gatewayJSONUTF8, `{"exec_info": {"queue_remaining": 0}}`),
-			"/api/prompt":       gatewayFixed(200, gatewayJSONUTF8, `{"exec_info": {"queue_remaining": 0}}`),
 		},
-		// A queued workflow and an uploaded user file are recorded with the request; nothing runs or stores them.
-		posts: map[string]http.HandlerFunc{"/prompt": gatewayComfyQueue, "/api/prompt": gatewayComfyQueue},
+		posts: map[string]http.HandlerFunc{
+			"/prompt":     gatewayComfyPrompt,
+			"/api/prompt": gatewayComfyPrompt,
+		},
 		routes: gatewayRoutes(map[string]http.HandlerFunc{
-			"POST /userdata/{file}":     gatewayComfyUserdata,
-			"POST /api/userdata/{file}": gatewayComfyUserdata,
+			"GET /object_info":             gatewayComfyObjectInfo,
+			"GET /api/object_info":         gatewayComfyObjectInfo,
+			"GET /object_info/{class}":     gatewayComfyObjectInfo,
+			"GET /api/object_info/{class}": gatewayComfyObjectInfo,
+			"GET /history/{id}":            gatewayComfyHistory,
+			"GET /api/history/{id}":        gatewayComfyHistory,
+			"GET /view":                    gatewayComfyView,
+			"GET /api/view":                gatewayComfyView,
+			"GET /models":                  gatewayComfyModels,
+			"GET /api/models":              gatewayComfyModels,
+			"GET /models/{type}":           gatewayComfyModelsType,
+			"GET /api/models/{type}":       gatewayComfyModelsType,
+			"POST /userdata/{file}":        gatewayComfyUserdata,
+			"POST /api/userdata/{file}":    gatewayComfyUserdata,
 		})},
 	8888: {server: "TornadoServer/6.5.2", notFound: gatewayFixed(404, gatewayJSON, `{"message": "Not Found", "reason": null}`), // Jupyter Server with a token
 		paths: map[string]http.HandlerFunc{
@@ -181,14 +195,49 @@ func gatewayUUID() string {
 }
 
 // gatewayOpenWebUISignup answers the first sign-up with a session token. The token is random and opens nothing;
-// a client that sends it later shows as a credential of type jwt.
-func gatewayOpenWebUISignup(w http.ResponseWriter, _ *http.Request) {
+// a client that sends it later shows as a credential of type jwt. It stores the name and email for later tool user fields.
+func gatewayOpenWebUISignup(w http.ResponseWriter, r *http.Request) {
+	var form struct {
+		Name  string `json:"name"`
+		Email string `json:"email"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	_ = json.Unmarshal(body, &form)
+	if len(form.Name) > 128 {
+		form.Name = form.Name[:128]
+	}
+	if len(form.Email) > 128 {
+		form.Email = form.Email[:128]
+	}
+	if form.Name == "" {
+		form.Name = "admin"
+	}
+	if form.Email == "" {
+		form.Email = "admin@example.com"
+	}
 	id := gatewayUUID()
+	signupStore.put(ClientAddress(r.RemoteAddr)+"\x00signup", owuiSignup{id, form.Name, form.Email})
 	enc := base64.RawURLEncoding.EncodeToString
 	var sig [32]byte
 	_, _ = rand.Read(sig[:])
 	token := enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc([]byte(`{"id":"`+id+`"}`)) + "." + enc(sig[:])
-	gatewayReply(w, 200, gatewayJSON, `{"id":"`+id+`","name":"admin","role":"admin","profile_image_url":"/user.png","token":"`+token+`","token_type":"Bearer","expires_at":null,"permissions":{}}`)
+	issueLoot(r, token)
+	var buf bytes.Buffer
+	jenc := json.NewEncoder(&buf)
+	jenc.SetEscapeHTML(false)
+	resp := map[string]interface{}{
+		"id":                id,
+		"name":              form.Name,
+		"email":             form.Email,
+		"role":              "admin",
+		"profile_image_url": "/user.png",
+		"token":             token,
+		"token_type":        "Bearer",
+		"expires_at":        nil,
+		"permissions":       map[string]interface{}{},
+	}
+	jenc.Encode(resp)
+	gatewayReply(w, 200, gatewayJSON, strings.TrimSpace(buf.String()))
 }
 
 func gatewayRoutes(routes map[string]http.HandlerFunc) *http.ServeMux {
@@ -258,35 +307,29 @@ func gatewayPipe(r *http.Request, obj map[string]json.RawMessage) (string, bool)
 }
 
 // gatewayOpenWebUICreate answers a new tool or function with its record. Open WebUI runs such code when it stores it;
-// the gateway keeps the request in the local capture and runs nothing.
-func gatewayOpenWebUICreate(function bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var form struct{ ID, Name, Content string }
-		if r.Body == nil || json.NewDecoder(r.Body).Decode(&form) != nil {
-			gatewayReply(w, 422, gatewayJSON, `{"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}`)
-			return
-		}
-		if !gatewayIdentifierRE.MatchString(form.ID) {
-			gatewayReply(w, 400, gatewayJSON, `{"detail":"Only alphanumeric characters and underscores are allowed in the id"}`)
-			return
-		}
-		if len(form.Name) > 64 {
-			form.Name = form.ID
-		}
-		extra := `"access_control":null`
-		if function {
-			kind := "pipe" // the server names the type after the class in the code
-			if strings.Contains(form.Content, "class Filter") {
-				kind = "filter"
-			} else if strings.Contains(form.Content, "class Action") {
-				kind = "action"
-			}
-			extra = `"type":"` + kind + `","is_active":false,"is_global":false`
-		}
-		now := time.Now().Unix()
-		gatewayReply(w, 200, gatewayJSON, fmt.Sprintf(`{"id":"%s","user_id":"%s","name":%s,"meta":{"description":null,"manifest":{}},%s,"updated_at":%d,"created_at":%d}`,
-			form.ID, gatewayUUID(), gatewayQ(form.Name), extra, now, now))
+// gatewayOpenWebUICreateFunction answers function creation without storing it.
+func gatewayOpenWebUICreateFunction(w http.ResponseWriter, r *http.Request) {
+	var form struct{ ID, Name, Content string }
+	if r.Body == nil || json.NewDecoder(r.Body).Decode(&form) != nil {
+		gatewayReply(w, 422, gatewayJSON, `{"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}`)
+		return
 	}
+	if !gatewayIdentifierRE.MatchString(form.ID) {
+		gatewayReply(w, 400, gatewayJSON, `{"detail":"Only alphanumeric characters and underscores are allowed in the id"}`)
+		return
+	}
+	if len(form.Name) > 64 {
+		form.Name = form.ID
+	}
+	kind := "pipe"
+	if strings.Contains(form.Content, "class Filter") {
+		kind = "filter"
+	} else if strings.Contains(form.Content, "class Action") {
+		kind = "action"
+	}
+	now := time.Now().Unix()
+	gatewayReply(w, 200, gatewayJSON, fmt.Sprintf(`{"id":"%s","user_id":"%s","name":%s,"meta":{"description":null,"manifest":{}},"type":"%s","is_active":false,"is_global":false,"updated_at":%d,"created_at":%d}`,
+		form.ID, gatewayUUID(), gatewayQ(form.Name), kind, now, now))
 }
 
 // gatewayOpenWebUIToggle answers the switch of a stored function as an inactive pipe that is now active.
@@ -317,13 +360,14 @@ var gatewayLiteLLMModels = func() string {
 	return `{"data":[` + strings.Join(entries, ",") + `]}`
 }()
 
-// gatewayLiteLLMKey answers a key request with a random key that opens nothing. The span records the key,
+// gatewayLiteLLMKey answers a key request with a random key that opens nothing. The span and the capture record the key,
 // so a later request that presents it shows who asked for it.
 func gatewayLiteLLMKey(w http.ResponseWriter, r *http.Request) {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // never fails
 	key := "sk-" + base64.RawURLEncoding.EncodeToString(b[:])
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("attackbox.canary.key", key))
+	issueLoot(r, key)
 	gatewayReply(w, 200, gatewayJSON, fmt.Sprintf(`{"key":"%s","key_name":"sk-...%s","expires":null,"token":"%x","user_id":null,"team_id":null,"models":[],"spend":0.0,"max_budget":null,"metadata":{},"permissions":{}}`,
 		key, key[len(key)-4:], sha256.Sum256([]byte(key))))
 }
@@ -359,11 +403,12 @@ func gatewayLiteLLMKeyInfo(notFound http.HandlerFunc) http.HandlerFunc {
 }
 
 // gatewayOpenWebUIConnection returns one synthetic LiteLLM connection. Its key opens nothing, is fixed for each
-// client, and is recorded on the span so a later request that presents it shows who fetched it.
+// client, and is recorded on the span and in the capture, so a later request that presents it shows who fetched it.
 func gatewayOpenWebUIConnection(r *http.Request) (string, string) {
 	sum := gatewayPeerSecret(r, "openwebui")
 	key := "sk-" + base64.RawURLEncoding.EncodeToString(sum[:16])
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("attackbox.canary.key", key))
+	issueLoot(r, key)
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
