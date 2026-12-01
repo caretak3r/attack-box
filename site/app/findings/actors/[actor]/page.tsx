@@ -45,7 +45,7 @@ export default async function ActorDossierPage({ params }: Props) {
           letterSpacing: '0.1em',
         }}
       >
-        <Link href="/findings/">← Back to Findings &amp; 3D Explorer</Link>
+        <Link href="/findings/#attack-dossiers">← Back to Actor Dossiers</Link>
         <span>
           {meta.nickname} · {meta.actorId} · {meta.threatClass}
         </span>

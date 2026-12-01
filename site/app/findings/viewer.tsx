@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { journeys } from './journeys'
 import { actorDossiers } from './actors/actors'
@@ -22,6 +22,53 @@ type Props = {
 }
 
 type ActiveTab = 'ledger' | 'dossiers' | 'vectors' | 'campaigns' | 'archive'
+
+const TAB_TO_HASH: Record<ActiveTab, string> = {
+  ledger: 'request-logs',
+  dossiers: 'attack-dossiers',
+  vectors: 'attack-taxonomy',
+  campaigns: 'top-ai-actors',
+  archive: 'peer-journeys',
+}
+
+const HASH_TO_TAB: Record<string, ActiveTab> = {
+  'request-logs': 'ledger',
+  ledger: 'ledger',
+  logs: 'ledger',
+  'attack-dossiers': 'dossiers',
+  'actor-dossiers': 'dossiers',
+  dossiers: 'dossiers',
+  'attack-taxonomy': 'vectors',
+  vectors: 'vectors',
+  taxonomy: 'vectors',
+  'top-ai-actors': 'campaigns',
+  campaigns: 'campaigns',
+  actors: 'campaigns',
+  'peer-journeys': 'archive',
+  archive: 'archive',
+  journeys: 'archive',
+}
+
+const VALID_VECTORS = new Set<string>(Object.keys(VECTOR_COLORS))
+const VALID_THREATS = new Set<string>(Object.keys(THREAT_TAG_META))
+
+function parseTabHash(hash: string): ActiveTab | null {
+  const key = hash.replace(/^#/, '').trim().toLowerCase()
+  return HASH_TO_TAB[key] ?? null
+}
+
+type StatePatch = {
+  day?: string | null
+  vector?: VectorId | 'all'
+  threat?: 'none' | 'any' | ThreatTag
+  port?: number | null
+  actor?: string | null
+  query?: string
+  onlyWithBody?: boolean
+  tab?: ActiveTab
+  event?: TelemetryEvent | null
+  expandedId?: string | null
+}
 
 function fmt(n: number): string {
   return n.toLocaleString('en-US')
@@ -51,35 +98,100 @@ export function FindingsViewer({ days, telemetry }: Props) {
   const [onlyWithBody, setOnlyWithBody] = useState(true)
   const [query, setQuery] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const tabsRef = useRef<HTMLDivElement | null>(null)
+  const validPorts = useMemo(() => new Set(telemetry.personas.map(p => p.port)), [telemetry.personas])
 
   useEffect(() => {
-    const sync = () => {
-      const d = new URLSearchParams(window.location.search).get('day')
+    const sync = (scrollOnHash: boolean) => {
+      const params = new URLSearchParams(window.location.search)
+      const d = params.get('day')
+      const v = params.get('vector')
+      const t = params.get('threat')
+      const p = params.get('port')
+      const a = params.get('actor')?.trim() || null
+      const q = params.get('q') ?? ''
+      const b = params.get('body')
+      const evId = params.get('event')
+      const pn = p ? Number(p) : NaN
+      const matchedEv = evId ? telemetry.events.find(e => e.id === evId) ?? null : null
+      const hashTab = parseTabHash(window.location.hash)
+
       setSelectedDay(d && telemetry.window.days.includes(d) ? d : null)
+      setActiveVector(v && VALID_VECTORS.has(v) ? (v as VectorId) : 'all')
+      setActiveThreat(t === 'any' ? 'any' : t && VALID_THREATS.has(t) ? (t as ThreatTag) : 'none')
+      setActivePort(Number.isInteger(pn) && validPorts.has(pn) ? pn : null)
+      setFocusedActor(a)
+      setQuery(q)
+      setOnlyWithBody(b !== 'all' && b !== '0')
+      setSelectedEvent(matchedEv)
+      setExpandedId(matchedEv ? matchedEv.id : null)
+      setActiveTab(hashTab ?? 'ledger')
+
+      if (scrollOnHash && hashTab !== null) {
+        requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      }
     }
-    sync()
-    window.addEventListener('popstate', sync)
-    return () => window.removeEventListener('popstate', sync)
-  }, [telemetry.window.days])
+    const onPopState = () => sync(false)
+    const onHashChange = () => sync(true)
+    sync(true)
+    window.addEventListener('popstate', onPopState)
+    window.addEventListener('hashchange', onHashChange)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('hashchange', onHashChange)
+    }
+  }, [telemetry.window.days, telemetry.events, validPorts])
+
+  const applyState = (patch: StatePatch, historyMode: 'push' | 'replace' = 'push') => {
+    const nextDay = patch.day !== undefined ? patch.day : selectedDay
+    const nextVector = patch.vector !== undefined ? patch.vector : activeVector
+    const nextThreat = patch.threat !== undefined ? patch.threat : activeThreat
+    const nextPort = patch.port !== undefined ? patch.port : activePort
+    const nextActor = patch.actor !== undefined ? patch.actor : focusedActor
+    const nextQuery = patch.query !== undefined ? patch.query : query
+    const nextOnlyWithBody = patch.onlyWithBody !== undefined ? patch.onlyWithBody : onlyWithBody
+    const nextTab = patch.tab !== undefined ? patch.tab : activeTab
+    const nextEvent = patch.event !== undefined ? patch.event : selectedEvent
+    const nextExpandedId = patch.expandedId !== undefined ? patch.expandedId : expandedId
+
+    if (patch.day !== undefined) setSelectedDay(nextDay)
+    if (patch.vector !== undefined) setActiveVector(nextVector)
+    if (patch.threat !== undefined) setActiveThreat(nextThreat)
+    if (patch.port !== undefined) setActivePort(nextPort)
+    if (patch.actor !== undefined) setFocusedActor(nextActor)
+    if (patch.query !== undefined) setQuery(nextQuery)
+    if (patch.onlyWithBody !== undefined) setOnlyWithBody(nextOnlyWithBody)
+    if (patch.tab !== undefined) setActiveTab(nextTab)
+    if (patch.event !== undefined) setSelectedEvent(nextEvent)
+    if (patch.expandedId !== undefined) setExpandedId(nextExpandedId)
+
+    if (typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    const setOrDelete = (k: string, v: string | null) => {
+      if (v) url.searchParams.set(k, v)
+      else url.searchParams.delete(k)
+    }
+    setOrDelete('day', nextDay)
+    setOrDelete('vector', nextVector !== 'all' ? nextVector : null)
+    setOrDelete('threat', nextThreat !== 'none' ? nextThreat : null)
+    setOrDelete('port', nextPort !== null ? String(nextPort) : null)
+    setOrDelete('actor', nextActor)
+    setOrDelete('q', nextQuery.trim() ? nextQuery : null)
+    setOrDelete('body', nextOnlyWithBody ? null : 'all')
+    setOrDelete('event', nextEvent ? nextEvent.id : null)
+    url.hash = '#' + TAB_TO_HASH[nextTab]
+
+    if (url.href !== window.location.href) {
+      window.history[historyMode === 'replace' ? 'replaceState' : 'pushState'](null, '', url)
+    }
+  }
 
   const pickDay = (day: string | null) => {
-    const url = new URL(window.location.href)
-    if (day) url.searchParams.set('day', day)
-    else url.searchParams.delete('day')
-    if (url.href !== window.location.href) window.history.pushState(null, '', url)
-    setSelectedDay(day)
-    setSelectedEvent(null)
-    setExpandedId(null)
+    applyState({ day, event: null, expandedId: null })
   }
 
   const clearFilters = () => {
-    setActiveVector('all')
-    setActiveThreat('none')
-    setActivePort(null)
-    setFocusedActor(null)
-    setSelectedEvent(null)
-    setExpandedId(null)
-    setQuery('')
+    applyState({ vector: 'all', threat: 'none', port: null, actor: null, event: null, expandedId: null, query: '' })
   }
 
   const hasFilters =
@@ -311,7 +423,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
             type="button"
             className={styles.pill}
             aria-pressed={activeVector === 'all'}
-            onClick={() => setActiveVector('all')}
+            onClick={() => applyState({ vector: 'all' })}
           >
             All AI ({fmt(kpis.ai)})
           </button>
@@ -321,7 +433,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
               type="button"
               className={styles.pill}
               aria-pressed={activeVector === v.id}
-              onClick={() => setActiveVector(activeVector === v.id ? 'all' : v.id)}
+              onClick={() => applyState({ vector: activeVector === v.id ? 'all' : v.id })}
             >
               <span className={styles.swatch} style={{ background: VECTOR_COLORS[v.id].light }} />
               {v.short} ({fmt(vectorCountsForSelection[v.id] ?? 0)})
@@ -353,10 +465,12 @@ export function FindingsViewer({ days, telemetry }: Props) {
             type="button"
             className={styles.threatPill}
             aria-pressed={activeThreat === 'any'}
-            onClick={() => {
-              setActiveThreat(activeThreat === 'any' ? 'none' : 'any')
-              setActiveTab('ledger')
-            }}
+            onClick={() =>
+              applyState({
+                threat: activeThreat === 'any' ? 'none' : 'any',
+                tab: 'ledger',
+              })
+            }
           >
             All High-Signal ({fmt(threatCounts.any ?? 0)})
           </button>
@@ -366,10 +480,12 @@ export function FindingsViewer({ days, telemetry }: Props) {
               type="button"
               className={styles.threatPill}
               aria-pressed={activeThreat === tag}
-              onClick={() => {
-                setActiveThreat(activeThreat === tag ? 'none' : tag)
-                setActiveTab('ledger')
-              }}
+              onClick={() =>
+                applyState({
+                  threat: activeThreat === tag ? 'none' : tag,
+                  tab: 'ledger',
+                })
+              }
             >
               {THREAT_TAG_META[tag].label} ({fmt(threatCounts[tag] ?? 0)})
             </button>
@@ -390,25 +506,23 @@ export function FindingsViewer({ days, telemetry }: Props) {
             activeVector={activeVector}
             activePort={activePort}
             onSelectEvent={ev => {
-              setSelectedEvent(ev)
-              if (ev) setExpandedId(ev.id)
+              applyState({ event: ev, ...(ev ? { expandedId: ev.id } : {}) })
             }}
             onSelectPortVector={(port, vec) => {
               const nextPort = activePort === port && activeVector === vec ? null : port
               const nextVec = activePort === port && activeVector === vec ? 'all' : vec
-              setActivePort(nextPort)
-              setActiveVector(nextVec)
-              setActiveTab('ledger')
               const match = telemetry.events.find(
                 e =>
                   (!selectedDay || e.day === selectedDay) &&
                   (nextPort === null || e.port === nextPort) &&
                   (nextVec === 'all' || e.vector === nextVec),
               )
-              if (match) {
-                setSelectedEvent(match)
-                setExpandedId(match.id)
-              }
+              applyState({
+                port: nextPort,
+                vector: nextVec,
+                tab: 'ledger',
+                ...(match ? { event: match, expandedId: match.id } : {}),
+              })
             }}
           />
 
@@ -421,10 +535,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                 <button
                   type="button"
                   className={styles.linkBtn}
-                  onClick={() => {
-                    setSelectedEvent(null)
-                    setFocusedActor(null)
-                  }}
+                  onClick={() => applyState({ event: null, actor: null })}
                 >
                   Close
                 </button>
@@ -452,7 +563,9 @@ export function FindingsViewer({ days, telemetry }: Props) {
                         type="button"
                         className={styles.linkBtn}
                         onClick={() =>
-                          setFocusedActor(focusedActor === selectedEvent.actor ? null : selectedEvent.actor)
+                          applyState({
+                            actor: focusedActor === selectedEvent.actor ? null : selectedEvent.actor,
+                          })
                         }
                       >
                         {focusedActor === selectedEvent.actor ? '[clear]' : '[filter actor]'}
@@ -515,9 +628,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                       className={styles.highlightBtn}
                       onClick={() => {
                         if (!h.event) return
-                        setSelectedEvent(h.event)
-                        setExpandedId(h.event.id)
-                        setActiveTab('ledger')
+                        applyState({ event: h.event, expandedId: h.event.id, tab: 'ledger' })
                       }}
                     >
                       <div className={styles.highlightTop}>
@@ -534,13 +645,19 @@ export function FindingsViewer({ days, telemetry }: Props) {
         </section>
 
         {/* Consolidated Workspace Tabs */}
-        <div className={styles.tabs} role="tablist" aria-label="Findings views">
+        <div
+          ref={tabsRef}
+          id={TAB_TO_HASH[activeTab]}
+          className={styles.tabs}
+          role="tablist"
+          aria-label="Findings views"
+        >
           <button
             type="button"
             role="tab"
             className={styles.tabBtn}
             aria-selected={activeTab === 'ledger'}
-            onClick={() => setActiveTab('ledger')}
+            onClick={() => applyState({ tab: 'ledger' })}
           >
             Request Logs &amp; Raw Payloads ({fmt(filteredEvents.length)})
           </button>
@@ -549,7 +666,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
             role="tab"
             className={styles.tabBtn}
             aria-selected={activeTab === 'dossiers'}
-            onClick={() => setActiveTab('dossiers')}
+            onClick={() => applyState({ tab: 'dossiers' })}
           >
             Actor Dossiers ({actorDossiers.length})
           </button>
@@ -558,7 +675,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
             role="tab"
             className={styles.tabBtn}
             aria-selected={activeTab === 'vectors'}
-            onClick={() => setActiveTab('vectors')}
+            onClick={() => applyState({ tab: 'vectors' })}
           >
             Attack Taxonomy &amp; Models
           </button>
@@ -567,7 +684,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
             role="tab"
             className={styles.tabBtn}
             aria-selected={activeTab === 'campaigns'}
-            onClick={() => setActiveTab('campaigns')}
+            onClick={() => applyState({ tab: 'campaigns' })}
           >
             Top 20 AI Actors ({filteredCampaigns.length})
           </button>
@@ -576,7 +693,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
             role="tab"
             className={styles.tabBtn}
             aria-selected={activeTab === 'archive'}
-            onClick={() => setActiveTab('archive')}
+            onClick={() => applyState({ tab: 'archive' })}
           >
             Peer Journeys &amp; Daily Archive
           </button>
@@ -592,13 +709,13 @@ export function FindingsViewer({ days, telemetry }: Props) {
                   className={styles.searchInput}
                   placeholder="Search inside prompts, JSON bodies, tools, models, paths…"
                   value={query}
-                  onChange={e => setQuery(e.target.value)}
+                  onChange={e => applyState({ query: e.target.value }, 'replace')}
                   aria-label="Search captured request logs and payloads"
                 />
                 <select
                   className={styles.selectInput}
                   value={activePort ?? ''}
-                  onChange={e => setActivePort(e.target.value ? Number(e.target.value) : null)}
+                  onChange={e => applyState({ port: e.target.value ? Number(e.target.value) : null })}
                   aria-label="Filter by port"
                 >
                   <option value="">All Ports</option>
@@ -612,7 +729,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                   <input
                     type="checkbox"
                     checked={onlyWithBody}
-                    onChange={e => setOnlyWithBody(e.target.checked)}
+                    onChange={e => applyState({ onlyWithBody: e.target.checked })}
                   />
                   Only requests with JSON payload ({fmt(telemetry.events.filter(e => e.body || e.status === 413).length)})
                 </label>
@@ -644,8 +761,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                           className={selectedEvent?.id === ev.id ? styles.rowSelected : ''}
                           style={{ cursor: 'pointer' }}
                           onClick={() => {
-                            setSelectedEvent(ev)
-                            setExpandedId(isOpen ? null : ev.id)
+                            applyState({ event: ev, expandedId: isOpen ? null : ev.id })
                           }}
                         >
                           <td className={styles.mono} style={{ whiteSpace: 'nowrap' }}>
@@ -793,10 +909,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                       <button
                         type="button"
                         className={styles.linkBtn}
-                        onClick={() => {
-                          setActiveVector(v.id)
-                          setActiveTab('ledger')
-                        }}
+                        onClick={() => applyState({ vector: v.id, tab: 'ledger' })}
                       >
                         Inspect Payloads →
                       </button>
@@ -850,10 +963,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                       type="button"
                       className={styles.chip}
                       style={{ cursor: 'pointer' }}
-                      onClick={() => {
-                        setQuery(t.name)
-                        setActiveTab('ledger')
-                      }}
+                      onClick={() => applyState({ query: t.name, tab: 'ledger' })}
                     >
                       {t.name} ×{fmt(t.count)}
                     </button>
@@ -872,10 +982,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                       type="button"
                       className={styles.chip}
                       style={{ cursor: 'pointer' }}
-                      onClick={() => {
-                        setQuery(m.method)
-                        setActiveTab('ledger')
-                      }}
+                      onClick={() => applyState({ query: m.method, tab: 'ledger' })}
                     >
                       {m.method} ×{fmt(m.count)}
                     </button>
@@ -898,10 +1005,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
                     type="button"
                     className={`${styles.chip} ${m.isCanary ? styles.chipCanary : ''}`}
                     style={{ cursor: 'pointer' }}
-                    onClick={() => {
-                      setQuery(m.name)
-                      setActiveTab('ledger')
-                    }}
+                    onClick={() => applyState({ query: m.name, tab: 'ledger' })}
                   >
                     {m.name} ({fmt(m.count)})
                   </button>
@@ -955,10 +1059,12 @@ export function FindingsViewer({ days, telemetry }: Props) {
                         <button
                           type="button"
                           className={styles.linkBtn}
-                          onClick={() => {
-                            setFocusedActor(focusedActor === c.actor ? null : c.actor)
-                            setActiveTab('ledger')
-                          }}
+                          onClick={() =>
+                            applyState({
+                              actor: focusedActor === c.actor ? null : c.actor,
+                              tab: 'ledger',
+                            })
+                          }
                         >
                           {focusedActor === c.actor ? 'Clear' : 'View Logs →'}
                         </button>
