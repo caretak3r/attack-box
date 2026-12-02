@@ -82,4 +82,4 @@ regexes = ['''^sk\-1234567890abcdef1234567890abcdef$''']
 condition = 'AND'
 regexTarget = 'secret'
 paths = ['''(?:^|/)scripts/test\-canary\-reuse\.py$''']
-regexes = ['''^sk\-test1234567890123456$''', '''^sk\-other1234567890abcdef$''', '''^my\-webui\-secret\-key\-12345$''', '''^sk\-early1234567890abcdef$''', '''^sk\-outoforder1234567890$''', '''^abcd1234567890efgh1234567890ij$''', '''^sk\-notawebuisecret1234567890$''']
+regexes = ['''^sk\-test1234567890123456$''', '''^sk\-other1234567890abcdef$''', '''^my\-webui\-secret\-key\-12345$''', '''^sk\-early1234567890abcdef$''', '''^sk\-outoforder1234567890$''', '''^abcd1234567890efgh1234567890ij$''', '''^sk\-notawebuisecret1234567890$''', '''^sk\-linked1234567890abcdef$''', '''^sk\-legacy1234567890abcdef$''', '''^sk\-fractional1234567890$''']
