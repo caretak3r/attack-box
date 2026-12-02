@@ -17,8 +17,8 @@ OPERATOR = '3001:dead:beef::2'
 OWN_HOST = '3001:dead:beef::3'
 LOOT = 'synthetic-loot-value-not-a-credential'
 PRESENTED = 'synthetic-presented-value-not-a-credential'
-ALLOWED_EVENT_FIELDS = {
-    'time', 'request_id', 'event', 'route', 'port', 'response_write',
+ALLOWED_REF_FIELDS = {
+    'id', 'state_limited', 'request_id', 'event', 'response_write',
     'response_sha256', 'issued_request_id', 'prerequisite', 'peer_change',
 }
 FORBIDDEN_FIELDS = {
@@ -85,7 +85,7 @@ class EngagementExportTest(unittest.TestCase):
             record(req_c2, eng_c, 'credential_presented', '2026-12-01T00:00:05Z',
                    response_write='unknown', response_sha256='e' * 64),
             record(req_a1, eng_a, 'loot_issued', '2026-12-01T00:00:02Z',
-                   loot=[LOOT], response_write='partial_local_write', response_sha256='a' * 64,
+                   loot=[LOOT, PRESENTED], response_write='partial_local_write', response_sha256='a' * 64,
                    engagements=[
                        {'id': 'not-a-uuid', 'event': 'loot_issued'},
                        {
@@ -94,7 +94,7 @@ class EngagementExportTest(unittest.TestCase):
                        },
                    ]),
             record(req_b1, eng_b, 'loot_issued', '2026-12-01T00:00:01Z',
-                   loot=[LOOT], response_write='complete_local_write', response_sha256='d' * 64,
+                   loot=[LOOT, PRESENTED], response_write='complete_local_write', response_sha256='d' * 64,
                    engagements=[{
                        'id': uid(eng_b), 'event': 'loot_issued', 'issued_request_id': uid(req_b1),
                    }]),
@@ -153,47 +153,38 @@ class EngagementExportTest(unittest.TestCase):
             second = export('second.json')
 
         self.assertEqual(first['schemaVersion'], 2)
-        self.assertEqual(first['engagements'], second['engagements'])
-        timelines = first['engagements']
-        self.assertEqual(first['engagement_summary'], {'observed': 3, 'events': 6, 'state_limited': 1, 'exported': 3})
-        self.assertEqual([item['engagement_id'] for item in timelines], [uid(eng_c), uid(eng_a), uid(eng_b)])
-        self.assertNotIn(uid(0x200), json.dumps(timelines))
-        self.assertNotIn(uid(0x201), json.dumps(timelines))
-        self.assertNotIn(uid(0x202), json.dumps(timelines))
+        self.assertNotIn('engagements', first)
+        self.assertEqual(first['events'], second['events'])
+        self.assertEqual(first['engagement_summary'], {'observed': 3, 'events': 6, 'state_limited': 1})
+        refs = [event['engagement'] for event in first['events'] if 'engagement' in event]
+        self.assertEqual(len(refs), 6)
+        self.assertEqual({ref['id'] for ref in refs}, {uid(eng_a), uid(eng_b), uid(eng_c)})
+        exported = json.dumps(first)
+        for number in (0x200, 0x201, 0x202):
+            self.assertNotIn(uid(number), exported)
 
-        by_id = {item['engagement_id']: item for item in timelines}
-        self.assertEqual(by_id[uid(eng_a)]['event_count'], 2)
-        self.assertTrue(by_id[uid(eng_a)]['state_limited'])
-        self.assertFalse(by_id[uid(eng_b)]['state_limited'])
-        self.assertEqual(by_id[uid(eng_a)]['first_seen'], '2026-12-01T00:00:02Z')
-        self.assertEqual(by_id[uid(eng_a)]['last_seen'], '2026-12-01T00:00:04Z')
-        self.assertEqual(by_id[uid(eng_a)]['events'][1]['issued_request_id'], uid(req_a1))
-        self.assertEqual(by_id[uid(eng_a)]['events'][1]['prerequisite'], 'partial_local_write')
-        self.assertIs(by_id[uid(eng_a)]['events'][1]['peer_change'], False)
-        self.assertEqual(by_id[uid(eng_b)]['events'][1]['prerequisite'], 'prerequisite_not_finalized')
-        self.assertIs(by_id[uid(eng_b)]['events'][1]['peer_change'], True)
+        by_request = {ref['request_id']: ref for ref in refs}
+        presented_a = by_request[uid(req_a2)]
+        self.assertEqual(presented_a['event'], 'credential_presented')
+        self.assertEqual(presented_a['issued_request_id'], uid(req_a1))
+        self.assertEqual(presented_a['prerequisite'], 'partial_local_write')
+        self.assertIs(presented_a['peer_change'], False)
+        self.assertTrue(by_request[uid(req_a1)]['state_limited'])
+        self.assertFalse(by_request[uid(req_b1)]['state_limited'])
+        self.assertEqual(by_request[uid(req_b2)]['prerequisite'], 'prerequisite_not_finalized')
+        self.assertIs(by_request[uid(req_b2)]['peer_change'], True)
         self.assertEqual(
-            [event['request_id'] for event in by_id[uid(eng_c)]['events']],
-            sorted([uid(req_c1), uid(req_c2)]),
-        )
-        self.assertEqual(
-            {event.get('response_write') for item in timelines for event in item['events']},
+            {ref.get('response_write') for ref in refs},
             {'complete_local_write', 'partial_local_write', 'unknown'},
         )
 
-        for item in timelines:
-            self.assertEqual(set(item), {'engagement_id', 'first_seen', 'last_seen', 'event_count', 'state_limited', 'events'})
-            times = [dt.datetime.fromisoformat(event['time'].replace('Z', '+00:00')) for event in item['events']]
-            self.assertEqual(times, sorted(times))
-            for event in item['events']:
-                self.assertLessEqual(set(event), ALLOWED_EVENT_FIELDS)
-        exported = json.dumps(timelines)
-        self.assertFalse(set(walk_keys(timelines)) & FORBIDDEN_FIELDS)
+        for ref in refs:
+            self.assertLessEqual(set(ref), ALLOWED_REF_FIELDS)
+        self.assertFalse(set(walk_keys(refs)) & FORBIDDEN_FIELDS)
         self.assertNotIn(LOOT, exported)
         self.assertNotIn(PRESENTED, exported)
         self.assertNotIn(OUTSIDE, exported)
-        self.assertNotIn('synthetic-agent', exported)
-
+        self.assertNotIn('synthetic-agent', json.dumps(refs))
 
     def test_entropy_scrubbing_preserves_benign_text(self):
         import runpy
@@ -206,41 +197,30 @@ class EngagementExportTest(unittest.TestCase):
         for text in ('nonexistent-canary-998877', 'reply with exactly pong'):
             self.assertEqual(scrub_text(text), text)
 
-    def test_bounds_keep_complete_summaries(self):
+    def test_ledger_keeps_engagement_requests_up_to_the_cap(self):
         rows = [
-            record(1000 + number, 0x1000 + number, 'loot_issued', f'2026-12-02T00:00:{number:02d}Z')
-            for number in range(55)
+            record(1000 + number, 0x1000 + number, 'loot_issued', f'2026-12-02T{number // 3600:02d}:{number % 3600 // 60:02d}:{number % 60:02d}Z',
+                   body='', method='GET', route='/.env')
+            for number in range(1010)
         ]
-        rows.extend(
-            record(2000 + number, 0x2000, 'loot_issued', f'2026-12-02T01:00:{number:02d}Z')
-            for number in range(40)
-        )
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'archive'
             archive.mkdir()
             (archive / 'capture-20261202.jsonl').write_text(
                 ''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8'
             )
-            output = Path(tmp) / 'bounded.json'
+            output = Path(tmp) / 'capped.json'
             result = subprocess.run(
                 ['python3', str(EXPORTER), '--archive', str(archive), '--own', OWN_HOST, '--out', str(output)],
                 cwd=ROOT, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             payload = json.loads(output.read_text(encoding='utf-8'))
-            timelines = payload['engagements']
 
-        self.assertEqual(payload['engagement_summary'], {'observed': 56, 'events': 95, 'state_limited': 0, 'exported': 50})
-        self.assertEqual(len(timelines), 50)
-        self.assertEqual(timelines[0]['engagement_id'], uid(0x2000))
-        self.assertEqual(timelines[-1]['engagement_id'], uid(0x1006))
-        bounded = timelines[0]
-        self.assertEqual(bounded['event_count'], 40)
-        self.assertEqual(len(bounded['events']), 32)
-        self.assertEqual(bounded['first_seen'], '2026-12-02T01:00:00Z')
-        self.assertEqual(bounded['last_seen'], '2026-12-02T01:00:39Z')
-        self.assertEqual(bounded['events'][0]['time'], '2026-12-02T01:00:08Z')
-        self.assertEqual(bounded['events'][-1]['time'], '2026-12-02T01:00:39Z')
+        self.assertEqual(payload['engagement_summary']['observed'], 1010)
+        linked = [event for event in payload['events'] if 'engagement' in event]
+        self.assertEqual(len(linked), 1000)
+        self.assertEqual(linked[-1]['engagement']['request_id'], uid(1000 + 1009))
 
 
 if __name__ == '__main__':

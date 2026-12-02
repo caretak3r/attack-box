@@ -820,22 +820,8 @@
   font-weight: 700;
 }
 
-.engagementIntro {
-  max-width: 75ch;
-  margin-bottom: 14px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
 
-.engagementIntro p {
-  margin: 0 0 7px;
-}
 
-.engagementIntro code {
-  font-family: var(--mono);
-  color: var(--ink);
-}
 
 .emptyState {
   padding: 20px;
@@ -918,10 +904,6 @@
   }
   }
 
-.eqSearch {
-  flex: 1 1 320px;
-  min-width: 0;
-}
 
 .eqHelp {
   margin: 0 0 10px;
@@ -960,49 +942,46 @@
   font-size: 11px;
 }
 
-.eqHist {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 48px;
-  margin-bottom: 10px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
 
-.eqBar {
-  flex: 1 1 0;
-  min-width: 0;
-  background: var(--accent);
-}
 
-.eqLink {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  text-align: left;
-  text-decoration: underline;
-  cursor: pointer;
-}
 
-.eqLink[aria-pressed='true'] {
-  color: var(--ink);
-  font-weight: 700;
-}
 
-.eqLink:focus-visible {
-  outline: 2px solid var(--accent);
-}
 
-.eqTable th,
-.eqTable td {
-  white-space: nowrap;
-  word-break: normal;
-}
 
 .pill[aria-pressed='true'] .eqCount {
   color: inherit;
+}
+
+.engagementPanel {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.engagementFields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 14px;
+  margin: 8px 0 12px;
+  font-size: 12px;
+}
+
+.engagementFields dt {
+  color: var(--muted);
+}
+
+.engagementFields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.engagementThread {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  font-size: 12px;
+}
+
+.engagementThread button[aria-current='true'] {
+  font-weight: 700;
 }

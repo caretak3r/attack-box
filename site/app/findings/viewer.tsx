@@ -5,14 +5,20 @@ import Link from 'next/link'
 import { journeys } from './journeys'
 import { actorDossiers } from './actors/actors'
 import { ThreatLandscape3D } from './ThreatLandscape3D'
-import { EngagementSearch } from './engagement-search'
+import {
+  LEDGER_FACETS,
+  LEDGER_FIELD_NAMES,
+  hasToken,
+  ledgerFacetValues,
+  ledgerMatches,
+  parseLedgerQuery,
+  toggleToken,
+} from './ledger-query'
 import {
   THREAT_TAG_META,
   VECTOR_COLORS,
   type DayData,
-  type EngagementTimelineEvent,
   type TelemetryDataset,
-  type TelemetryEngagement,
   type TelemetryEvent,
   type ThreatTag,
   type VectorId,
@@ -24,14 +30,13 @@ type Props = {
   telemetry: TelemetryDataset
 }
 
-type ActiveTab = 'ledger' | 'dossiers' | 'vectors' | 'campaigns' | 'engagements' | 'archive'
+type ActiveTab = 'ledger' | 'dossiers' | 'vectors' | 'campaigns' | 'archive'
 
 const TAB_TO_HASH: Record<ActiveTab, string> = {
   ledger: 'request-logs',
   dossiers: 'attack-dossiers',
   vectors: 'attack-taxonomy',
   campaigns: 'top-ai-actors',
-  engagements: 'engagement-timelines',
   archive: 'peer-journeys',
 }
 
@@ -48,8 +53,8 @@ const HASH_TO_TAB: Record<string, ActiveTab> = {
   'top-ai-actors': 'campaigns',
   campaigns: 'campaigns',
   actors: 'campaigns',
-  'engagement-timelines': 'engagements',
-  engagements: 'engagements',
+  'engagement-timelines': 'ledger',
+  engagements: 'ledger',
   'peer-journeys': 'archive',
   archive: 'archive',
   journeys: 'archive',
@@ -61,105 +66,6 @@ const VALID_THREATS = new Set<string>(Object.keys(THREAT_TAG_META))
 function parseTabHash(hash: string): ActiveTab | null {
   const key = hash.replace(/^#/, '').trim().toLowerCase()
   return HASH_TO_TAB[key] ?? null
-}
-
-const SERVER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
-const SAFE_ROUTE = /^\/[a-zA-Z0-9._/\-{}:-]{0,127}$/
-const SHA256 = /^[0-9a-f]{64}$/
-const MAX_ENGAGEMENTS = 50
-const MAX_ENGAGEMENT_EVENTS = 32
-const ENGAGEMENT_EVENTS: Record<string, true> = { loot_issued: true, credential_presented: true }
-const WRITE_STATES: Record<string, true> = {
-  complete_local_write: true,
-  partial_local_write: true,
-  unknown: true,
-}
-const PREREQUISITES: Record<string, true> = { prerequisite_not_finalized: true, partial_local_write: true }
-
-function isTime(value: unknown): value is string {
-  return typeof value === 'string' && RFC3339.test(value) && Number.isFinite(Date.parse(value))
-}
-
-function sanitizeEngagements(input: TelemetryDataset['engagements']): TelemetryEngagement[] {
-  if (!Array.isArray(input)) return []
-  const timelines: TelemetryEngagement[] = []
-  for (const value of input as unknown[]) {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
-    const candidate = value as Partial<TelemetryEngagement>
-    if (
-      typeof candidate.engagement_id !== 'string' ||
-      !SERVER_UUID.test(candidate.engagement_id) ||
-      !isTime(candidate.first_seen) ||
-      !isTime(candidate.last_seen) ||
-      typeof candidate.event_count !== 'number' ||
-      !Number.isInteger(candidate.event_count) ||
-      candidate.event_count < 0 ||
-      Date.parse(candidate.first_seen) > Date.parse(candidate.last_seen) ||
-      typeof candidate.state_limited !== 'boolean' ||
-      !Array.isArray(candidate.events)
-    ) {
-      continue
-    }
-    const events: EngagementTimelineEvent[] = []
-    for (const eventValue of candidate.events as unknown[]) {
-      if (typeof eventValue !== 'object' || eventValue === null || Array.isArray(eventValue)) continue
-      const raw = eventValue as Partial<EngagementTimelineEvent>
-      if (!isTime(raw.time) || typeof raw.event !== 'string' || !Object.hasOwn(ENGAGEMENT_EVENTS, raw.event)) continue
-      const event: EngagementTimelineEvent = { time: raw.time, event: raw.event }
-      if (raw.request_id !== undefined) {
-        if (typeof raw.request_id !== 'string' || !SERVER_UUID.test(raw.request_id)) continue
-        event.request_id = raw.request_id
-      }
-      if (raw.route !== undefined) {
-        if (typeof raw.route !== 'string' || !SAFE_ROUTE.test(raw.route)) continue
-        event.route = raw.route
-      }
-      if (raw.port !== undefined) {
-        if (typeof raw.port !== 'number' || !Number.isInteger(raw.port) || raw.port < 1 || raw.port > 65535) continue
-        event.port = raw.port
-      }
-      if (raw.response_write !== undefined) {
-        if (typeof raw.response_write !== 'string' || !Object.hasOwn(WRITE_STATES, raw.response_write)) continue
-        event.response_write = raw.response_write
-      }
-      if (raw.response_sha256 !== undefined) {
-        if (typeof raw.response_sha256 !== 'string' || !SHA256.test(raw.response_sha256)) continue
-        event.response_sha256 = raw.response_sha256
-      }
-      if (raw.issued_request_id !== undefined) {
-        if (typeof raw.issued_request_id !== 'string' || !SERVER_UUID.test(raw.issued_request_id)) continue
-        event.issued_request_id = raw.issued_request_id
-      }
-      if (raw.prerequisite !== undefined) {
-        if (typeof raw.prerequisite !== 'string' || !Object.hasOwn(PREREQUISITES, raw.prerequisite)) continue
-        event.prerequisite = raw.prerequisite
-      }
-      if (raw.peer_change !== undefined) {
-        if (typeof raw.peer_change !== 'boolean') continue
-        event.peer_change = raw.peer_change
-      }
-      events.push(event)
-    }
-    if (events.length === 0) continue
-    events.sort(
-      (a, b) =>
-        Date.parse(a.time) - Date.parse(b.time) ||
-        (a.request_id ?? '').localeCompare(b.request_id ?? '') ||
-        JSON.stringify(a).localeCompare(JSON.stringify(b)),
-    )
-    timelines.push({
-      engagement_id: candidate.engagement_id,
-      first_seen: candidate.first_seen,
-      last_seen: candidate.last_seen,
-      event_count: Math.max(candidate.event_count, events.length),
-      state_limited: candidate.state_limited,
-      events: events.slice(-MAX_ENGAGEMENT_EVENTS),
-    })
-  }
-  return timelines
-    .sort((a, b) => Date.parse(b.last_seen) - Date.parse(a.last_seen) || a.engagement_id.localeCompare(b.engagement_id))
-    .slice(0, MAX_ENGAGEMENTS)
 }
 
 type StatePatch = {
@@ -205,9 +111,16 @@ export function FindingsViewer({ days, telemetry }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const tabsRef = useRef<HTMLDivElement | null>(null)
   const validPorts = useMemo(() => new Set(telemetry.personas.map(p => p.port)), [telemetry.personas])
-  const engagements = useMemo(() => sanitizeEngagements(telemetry.engagements), [telemetry.engagements])
-  const limitedEngagements = telemetry.engagement_summary?.state_limited ?? engagements.filter(e => e.state_limited).length
-  const observedEngagements = telemetry.engagement_summary?.observed ?? engagements.length
+  const threads = useMemo(() => {
+    const byId = new Map<string, TelemetryEvent[]>()
+    for (const ev of telemetry.events) {
+      if (!ev.engagement) continue
+      const list = byId.get(ev.engagement.id)
+      if (list) list.push(ev)
+      else byId.set(ev.engagement.id, [ev])
+    }
+    return byId
+  }, [telemetry.events])
 
   useEffect(() => {
     const sync = (scrollOnHash: boolean) => {
@@ -313,24 +226,40 @@ export function FindingsViewer({ days, telemetry }: Props) {
     return telemetry.matrix
   }, [selectedDay, telemetry.matrix, telemetry.matrixByDay])
 
-  // Filtered events (drives BOTH 3D scatter and Request Logs & Raw Payloads)
-  const filteredEvents = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return telemetry.events.filter(ev => {
-      if (selectedDay && ev.day !== selectedDay) return false
-      if (activeVector !== 'all' && ev.vector !== activeVector) return false
-      if (activeThreat === 'any' && (!ev.threatTags || ev.threatTags.length === 0)) return false
-      if (activeThreat !== 'none' && activeThreat !== 'any' && !ev.threatTags?.includes(activeThreat)) return false
-      if (activePort !== null && ev.port !== activePort) return false
-      if (focusedActor && ev.actor !== focusedActor) return false
-      if (onlyWithBody && !ev.body && ev.status !== 413 && (!ev.threatTags || ev.threatTags.length === 0)) return false
-      if (q) {
-        const hay = `${ev.actor} ${ev.persona} :${ev.port} ${ev.rawPath} ${ev.model} ${ev.toolNames.join(' ')} ${ev.mcpMethod} ${(ev.threatTags ?? []).join(' ')} ${ev.promptPreview} ${ev.body} ${ev.signature}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  }, [telemetry.events, selectedDay, activeVector, activeThreat, activePort, focusedActor, onlyWithBody, query])
+  // Events that pass every pill filter; the search box narrows them further.
+  const baseEvents = useMemo(
+    () =>
+      telemetry.events.filter(ev => {
+        if (selectedDay && ev.day !== selectedDay) return false
+        if (activeVector !== 'all' && ev.vector !== activeVector) return false
+        if (activeThreat === 'any' && (!ev.threatTags || ev.threatTags.length === 0)) return false
+        if (activeThreat !== 'none' && activeThreat !== 'any' && !ev.threatTags?.includes(activeThreat)) return false
+        if (activePort !== null && ev.port !== activePort) return false
+        if (focusedActor && ev.actor !== focusedActor) return false
+        if (onlyWithBody && !ev.body && ev.status !== 413 && !ev.engagement && (!ev.threatTags || ev.threatTags.length === 0)) return false
+        return true
+      }),
+    [telemetry.events, selectedDay, activeVector, activeThreat, activePort, focusedActor, onlyWithBody],
+  )
+  const queryTokens = useMemo(() => parseLedgerQuery(query), [query])
+  // Drives BOTH the 3D scatter and Request Logs & Raw Payloads.
+  const filteredEvents = useMemo(
+    () => (queryTokens.length === 0 ? baseEvents : baseEvents.filter(ev => ledgerMatches(ev, queryTokens))),
+    [baseEvents, queryTokens],
+  )
+  const facets = useMemo(
+    () =>
+      LEDGER_FACETS.map(([field, label]) => {
+        const counts = new Map<string, number>()
+        for (const ev of baseEvents) {
+          if (!ledgerMatches(ev, queryTokens, field)) continue
+          for (const v of ledgerFacetValues(ev, field)) counts.set(v, (counts.get(v) ?? 0) + 1)
+        }
+        const values = [...counts].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
+        return { field, label, values: values.slice(0, 10), more: Math.max(0, values.length - 10) }
+      }).filter(f => f.values.length > 0),
+    [baseEvents, queryTokens],
+  )
 
   const threatCounts = useMemo(() => {
     const counts: Record<string, number> = { any: 0 }
@@ -800,15 +729,6 @@ export function FindingsViewer({ days, telemetry }: Props) {
             type="button"
             role="tab"
             className={styles.tabBtn}
-            aria-selected={activeTab === 'engagements'}
-            onClick={() => applyState({ tab: 'engagements' })}
-          >
-            Engagements ({fmt(engagements.length)})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={styles.tabBtn}
             aria-selected={activeTab === 'archive'}
             onClick={() => applyState({ tab: 'archive' })}
           >
@@ -824,10 +744,11 @@ export function FindingsViewer({ days, telemetry }: Props) {
                 <input
                   type="search"
                   className={styles.searchInput}
-                  placeholder="Search inside prompts, JSON bodies, tools, models, paths…"
+                  placeholder="Search prompts, bodies, paths… or field:value  e.g. engagement.event:credential_presented -status:404"
                   value={query}
                   onChange={e => applyState({ query: e.target.value }, 'replace')}
                   aria-label="Search captured request logs and payloads"
+                  spellCheck={false}
                 />
                 <select
                   className={styles.selectInput}
@@ -848,13 +769,51 @@ export function FindingsViewer({ days, telemetry }: Props) {
                     checked={onlyWithBody}
                     onChange={e => applyState({ onlyWithBody: e.target.checked })}
                   />
-                  Only requests with JSON payload ({fmt(telemetry.events.filter(e => e.body || e.status === 413).length)})
+                  Only requests with JSON payload ({fmt(telemetry.events.filter(e => e.body || e.status === 413 || e.engagement).length)})
                 </label>
               </div>
               <button type="button" className={styles.ctrlBtn} onClick={downloadFilteredJsonl}>
                 Download Filtered .jsonl ({fmt(filteredEvents.length)}) ↓
               </button>
             </div>
+
+            <details className={styles.eqHelp}>
+              <summary>Search syntax and fields</summary>
+              <p>
+                Words match prompts, bodies, paths, models, tools, and actors. Use <code>field:value</code> to filter
+                on a field, <code>-field:value</code> or <code>-word</code> to exclude, and quotes for a phrase. The
+                same field twice means OR; different fields mean AND. Fields: {LEDGER_FIELD_NAMES.join(' · ')}.
+              </p>
+              <p>
+                <code>engagement.*</code> fields come from synthetic loot linkage.{' '}
+                {fmt(telemetry.engagement_summary?.observed ?? 0)} outside engagements,{' '}
+                {fmt(telemetry.engagement_summary?.state_limited ?? 0)} state-limited.{' '}
+                <code>complete_local_write</code> means the local writer accepted all offered bytes and started hashing
+                before the first write call. It does not prove client receipt, reading, or SDK execution.{' '}
+                <code>state_limited</code> means local evidence was incomplete; it never means abandonment.
+              </p>
+            </details>
+            {facets.length > 0 && (
+              <div className={styles.eqFacets} role="group" aria-label="Field filters">
+                {facets.map(f => (
+                  <div key={f.field} className={styles.eqFacetRow}>
+                    <span className={styles.filterLabel}>{f.label}</span>
+                    {f.values.map(([value, n]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={styles.pill}
+                        aria-pressed={hasToken(query, `${f.field}:${value}`)}
+                        onClick={() => applyState({ query: toggleToken(query, `${f.field}:${value}`) }, 'replace')}
+                      >
+                        {value} <span className={styles.eqCount}>{fmt(n)}</span>
+                      </button>
+                    ))}
+                    {f.more > 0 && <span className={styles.eqCount}>+{f.more} more: search it</span>}
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className={styles.tableWrap}>
               <table>
@@ -900,6 +859,11 @@ export function FindingsViewer({ days, telemetry }: Props) {
                                 {THREAT_TAG_META[tag]?.short ?? tag.toUpperCase()}
                               </span>
                             ))}
+                            {ev.engagement && (
+                              <span className={styles.threatBadge} title={ev.engagement.event}>
+                                {ev.engagement.event === 'loot_issued' ? 'LOOT' : 'CRED'}
+                              </span>
+                            )}
                             {ev.toolNames.length > 0 && (
                               <span className={styles.mono} style={{ color: 'var(--bad)', marginRight: 6 }}>
                                 [{ev.toolNames.slice(0, 3).join(', ')}]
@@ -940,6 +904,78 @@ export function FindingsViewer({ days, telemetry }: Props) {
                                   {copiedId === ev.id ? 'Copied' : 'Copy HTTP + JSON'}
                                 </button>
                               </div>
+                              {ev.engagement && (
+                                <div className={styles.engagementPanel}>
+                                  <div className={styles.payloadLabel}>
+                                    <span>Engagement</span>
+                                    <button
+                                      type="button"
+                                      className={styles.linkBtn}
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        applyState({ query: toggleToken(query, `engagement:${ev.engagement!.id}`) }, 'replace')
+                                      }}
+                                    >
+                                      {hasToken(query, `engagement:${ev.engagement.id}`) ? '[clear]' : '[show only this engagement]'}
+                                    </button>
+                                  </div>
+                                  <dl className={styles.engagementFields}>
+                                    {(
+                                      [
+                                        ['id', ev.engagement.id],
+                                        ['event', ev.engagement.event],
+                                        ['state limited', String(ev.engagement.state_limited)],
+                                        ['local write', ev.engagement.response_write],
+                                        ['response sha256', ev.engagement.response_sha256],
+                                        ['request id', ev.engagement.request_id],
+                                        ['issued request id', ev.engagement.issued_request_id],
+                                        ['prerequisite', ev.engagement.prerequisite],
+                                        [
+                                          'peer change',
+                                          ev.engagement.peer_change === undefined ? undefined : String(ev.engagement.peer_change),
+                                        ],
+                                      ] as [string, string | undefined][]
+                                    )
+                                      .filter(([, v]) => v !== undefined)
+                                      .map(([k, v]) => (
+                                        <Fragment key={k}>
+                                          <dt>{k}</dt>
+                                          <dd className={styles.mono}>{v}</dd>
+                                        </Fragment>
+                                      ))}
+                                  </dl>
+                                  <div className={styles.payloadLabel}>
+                                    <span>Thread ({fmt(threads.get(ev.engagement.id)?.length ?? 0)} events, oldest first)</span>
+                                  </div>
+                                  <ol className={styles.engagementThread}>
+                                    {(threads.get(ev.engagement.id) ?? []).map(t => (
+                                      <li key={t.id}>
+                                        <button
+                                          type="button"
+                                          className={styles.linkBtn}
+                                          aria-current={t.id === ev.id}
+                                          onClick={e => {
+                                            e.stopPropagation()
+                                            applyState({
+                                              query: `engagement:${ev.engagement!.id}`,
+                                              vector: 'all',
+                                              threat: 'none',
+                                              port: null,
+                                              actor: null,
+                                              day: null,
+                                              event: t,
+                                              expandedId: t.id,
+                                            })
+                                          }}
+                                        >
+                                          {t.id} · {t.time.slice(0, 19).replace('T', ' ')}Z · {t.engagement?.event} · :{t.port}{' '}
+                                          {t.rawPath}
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ol>
+                                </div>
+                              )}
                               <pre className={styles.payloadPre}>
                                 {[
                                   `${ev.method} ${ev.rawPath} HTTP/1.1`,
@@ -1192,11 +1228,6 @@ export function FindingsViewer({ days, telemetry }: Props) {
               </table>
             </div>
           </div>
-        )}
-
-        {/* Static, sanitized outside engagement events, searchable by field */}
-        {activeTab === 'engagements' && (
-          <EngagementSearch engagements={engagements} observed={observedEngagements} limited={limitedEngagements} />
         )}
 
         {/* TAB 5: Deep-Dive Peer Journeys, Daily Archive & Host Containment */}

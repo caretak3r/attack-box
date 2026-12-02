@@ -117,6 +117,8 @@ SECRET_PATTERNS = [
     re.compile(r'Bearer\s+[A-Za-z0-9._\-]{12,}', re.I),
 ]
 
+# Synthetic values the gateway issued; any request that echoes one back must not publish it.
+ISSUED_LOOT = set()
 ENTROPY_TOKEN_RE = re.compile(r'\b[A-Za-z0-9._-]{24,}\b')
 
 
@@ -163,6 +165,8 @@ def scrub_text(text: str, max_len: int = 8000) -> str:
     if not text:
         return ''
     out = IPV4_RE.sub(lambda m: m.group(0) if m.group(0) in ('127.0.0.1', '0.0.0.0') else '[redacted-ip]', text)
+    for value in ISSUED_LOOT:
+        out = out.replace(value, '[redacted-loot]')
     for pat in SECRET_PATTERNS:
         out = pat.sub('[redacted-secret]', out)
     out = ENTROPY_TOKEN_RE.sub(scrub_entropy_token, out)
@@ -199,7 +203,7 @@ def scrub_headers(row: dict) -> dict:
 
 def safe_route(route: str, path: str) -> str:
     if isinstance(route, str) and route and route != '/unmatched':
-        return route
+        return scrub_text(route, 128)
     if not isinstance(path, str) or not path:
         return '/unmatched'
     clean = path.split('?', 1)[0]
@@ -212,12 +216,14 @@ def safe_route(route: str, path: str) -> str:
 
 
 RFC3339_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$')
+ENGAGEMENT_REF_FIELDS = {
+    'request_id', 'event', 'response_write', 'response_sha256', 'issued_request_id', 'prerequisite', 'peer_change',
+}
 ENGAGEMENT_ROUTE_RE = re.compile(r'^/[a-zA-Z0-9._/\-{}:-]{0,127}$')
 ENGAGEMENT_EVENTS = {'loot_issued', 'credential_presented'}
 RESPONSE_WRITES = {'complete_local_write', 'partial_local_write', 'unknown'}
 PREREQUISITES = {'prerequisite_not_finalized', 'partial_local_write'}
-MAX_ENGAGEMENTS = 50
-MAX_ENGAGEMENT_EVENTS = 32
+MAX_ENGAGEMENT_LEDGER_EVENTS = 1000
 
 
 def parse_rfc3339(value):
@@ -434,6 +440,9 @@ def main():
         with f.open('rb') as fh:
             for line in fh:
                 row = json.loads(line)
+                loot = row.get('loot')
+                if isinstance(loot, list):
+                    ISSUED_LOOT.update(v for v in loot if isinstance(v, str) and len(v) >= 8)
                 try:
                     ip = ipaddress.ip_address(row.get('peer', ''))
                 except ValueError:
@@ -485,8 +494,9 @@ def main():
     })
 
     candidate_events = []
-    engagement_events = defaultdict(list)
+    engagement_ids = set()
     engagement_state_limited = set()
+    engagement_observations = 0
     min_ts = None
     max_ts = None
 
@@ -524,6 +534,7 @@ def main():
                 if max_ts is None or when > max_ts:
                     max_ts = when
 
+                engagement_ref = None
                 observations = row.get('engagements', [])
                 if isinstance(observations, list):
                     for observation in observations:
@@ -531,9 +542,16 @@ def main():
                         if sanitized is None:
                             continue
                         engagement_id, engagement_event, state_limited = sanitized
-                        engagement_events[engagement_id].append((when, engagement_event))
+                        engagement_ids.add(engagement_id)
+                        engagement_observations += 1
                         if state_limited:
                             engagement_state_limited.add(engagement_id)
+                        if engagement_ref is None:
+                            engagement_ref = {'id': engagement_id, 'state_limited': state_limited}
+                            engagement_ref.update({
+                                key: value for key, value in engagement_event.items()
+                                if key in ENGAGEMENT_REF_FIELDS
+                            })
 
                 ph = anon_hash(str(ip))
                 try:
@@ -638,7 +656,7 @@ def main():
                     ps['lastSeen'] = iso
 
                 threat_tags = detect_threat_tags(route, raw_path, body_str, status)
-                if is_ai or threat_tags:
+                if is_ai or threat_tags or engagement_ref:
                     candidate_events.append({
                         'ts': when.timestamp(),
                         'time': iso,
@@ -663,6 +681,7 @@ def main():
                         'threatTags': threat_tags,
                         'headers': scrub_headers(row),
                         'body': pretty_body,
+                        'engagement': engagement_ref,
                     })
 
     ranked_peers = sorted(
@@ -673,8 +692,15 @@ def main():
 
     # Keep ALL events with threat tags or a request body (prompts, tool calls, RCE, MCP, Open WebUI, ComfyUI)
     # plus a balanced sample of body-less discovery GETs so every day has rich, inspectable payloads.
-    with_body = [ev for ev in candidate_events if ev['threatTags'] or ev['body'] or ev['status'] == 413 or ev['vector'] in ('tool_hijack', 'mcp_probe', 'openwebui_rce', 'canary_fingerprint')]
-    without_body = [ev for ev in candidate_events if ev not in with_body]
+    def is_rich(ev):
+        return bool(ev['threatTags'] or ev['body'] or ev['status'] == 413 or ev['vector'] in ('tool_hijack', 'mcp_probe', 'openwebui_rce', 'canary_fingerprint'))
+
+    # Requests that issued or presented synthetic loot stay in the ledger, newest first by cap, so a thread is readable.
+    engaged = [ev for ev in candidate_events if ev['engagement']][-MAX_ENGAGEMENT_LEDGER_EVENTS:]
+    kept = {id(ev) for ev in engaged}
+    with_body = [ev for ev in candidate_events if id(ev) in kept or is_rich(ev)]
+    with_body_ids = {id(ev) for ev in with_body}
+    without_body = [ev for ev in candidate_events if id(ev) not in with_body_ids and not ev['engagement']]
 
     def downsample(items, limit):
         if len(items) <= limit:
@@ -712,6 +738,7 @@ def main():
             'threatTags': ev['threatTags'],
             'headers': ev['headers'],
             'body': ev['body'],
+            **({'engagement': ev['engagement']} if ev['engagement'] else {}),
         })
 
     campaigns = []
@@ -799,27 +826,6 @@ def main():
         for day, cnts in sorted(matrix_by_day.items())
     }
 
-    engagements_out = []
-    for engagement_id, captured_events in engagement_events.items():
-        captured_events.sort(key=lambda item: (
-            item[0],
-            item[1].get('request_id', ''),
-            json.dumps(item[1], ensure_ascii=False, sort_keys=True, separators=(',', ':')),
-        ))
-        engagements_out.append({
-            'engagement_id': engagement_id,
-            'first_seen': captured_events[0][1]['time'],
-            'last_seen': captured_events[-1][1]['time'],
-            'event_count': len(captured_events),
-            'state_limited': engagement_id in engagement_state_limited,
-            'events': [event for _, event in captured_events[-MAX_ENGAGEMENT_EVENTS:]],
-            '_last_seen_sort': captured_events[-1][0],
-        })
-    engagements_out.sort(key=lambda engagement: (-engagement['_last_seen_sort'].timestamp(), engagement['engagement_id']))
-    engagements_out = engagements_out[:MAX_ENGAGEMENTS]
-    for engagement in engagements_out:
-        del engagement['_last_seen_sort']
-
     payload = {
         'schemaVersion': 2,
         'generatedAt': dt.datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
@@ -861,12 +867,10 @@ def main():
         'campaigns': campaigns,
         'events': exported_events,
         'engagement_summary': {
-            'observed': len(engagement_events),
-            'events': sum(len(events) for events in engagement_events.values()),
+            'observed': len(engagement_ids),
+            'events': engagement_observations,
             'state_limited': len(engagement_state_limited),
-            'exported': len(engagements_out),
         },
-        'engagements': engagements_out,
     }
 
     args.out.write_text(json.dumps(payload, separators=(',', ':'), ensure_ascii=False) + '\n')
