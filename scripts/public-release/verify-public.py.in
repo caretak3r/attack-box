@@ -58,9 +58,11 @@ def https_check():
 		conn = http.client.HTTPConnection(ip, port, timeout=10)
 		conn.request('GET', '/v1/models', headers={'User-Agent': f'attackbox-deploy-test/{rev[:12]}'})
 		res = conn.getresponse()
-		ids = json.loads(res.read(65537)).get('data', []) if res.status == 200 else []
+		payload = json.loads(res.read(65537)) if res.status == 200 else None
 		conn.close()
-		if (res.status != 401) if port in keyed else (res.status != 200 or len(ids) != (23 if port in local else 59)):
+		models = (payload if port == 8188 else payload.get('data', [])) if res.status == 200 else []
+		expected = 20 if port == 8188 else 1 if port == 8080 else 23 if port in local else 59
+		if (res.status != 401) if port in keyed else (res.status != 200 or len(models) != expected):
 			raise RuntimeError(f'unexpected plain HTTP result on port {port}: status={res.status}')
 	return dict(http=200, http2=True, tls=proto, trusted=True, leaf=pin, model='local-instruct-8b', plain_ports=plain, rules=ledger['rules'])
 

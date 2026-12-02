@@ -37,7 +37,7 @@ check(all(re.fullmatch('[0-9a-f]{64}', x) for x in (cid,network)), 'project does
 check(inspect(cid, '{{.State.Status}} {{.State.Health.Status}} {{.Image}} {{.HostConfig.Runtime}} {{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}} {{.HostConfig.LogConfig.Type}}') == f'running healthy {image} runsc 65532:65532 true false none', 'wrong runtime, identity or health')
 check(json.loads(inspect(cid, '{{json .HostConfig.CapDrop}}')) == ['ALL'] and 'no-new-privileges:true' in json.loads(inspect(cid,'{{json .HostConfig.SecurityOpt}}')), 'capability controls absent')
 plain = [80, 1234, 3000, 4000, 8000, 8080, 8188, 8888, 11434]  # plain HTTP; container port = 20000 + public port
-local, keyed = {1234, 8000, 8080, 11434}, {3000, 4000}  # local model servers list 23 names; these two ports want a key
+local, keyed = {1234, 8000, 8080, 11434}, {3000, 4000}  # llama.cpp lists one loaded model; the other local servers list 23; keyed ports want a key
 fallback = "I'm here to help! Could you please provide more details about what you'd like to know or discuss?"
 check(sorted(run('docker','port',cid).splitlines()) == sorted([f'8443/tcp -> {ip}:443'] + [f'{20000+p}/tcp -> {ip}:{p}' for p in plain]), 'unexpected publication')
 mounts = [(m['Type'],m['Source'],m['Destination'],m['RW']) for m in json.loads(inspect(cid, '{{json .Mounts}}'))]
@@ -92,7 +92,10 @@ for p in plain:
     if p in keyed:
         check(response.status == 401 and len(data) <= 65536, f'plain port {p} answered a route family without a credential')
     else:
-        check(response.status == 200 and len(data) <= 65536 and len(json.loads(data)['data']) == (23 if p in local else 59), f'plain port {p} did not serve its model list')
+        payload = json.loads(data)
+        models = payload if p == 8188 else payload['data']
+        expected = 20 if p == 8188 else 1 if p == 8080 else 23 if p in local else 59
+        check(response.status == 200 and len(data) <= 65536 and len(models) == expected, f'plain port {p} did not serve its model list')
 # Port answers: each of these ports must look like its usual server (status, Server header, body).
 personas = [(11434,'/',200,None,b'Ollama is running'), (1234,'/',200,None,b'{"error":"Unexpected endpoint or method. (GET /)"}'), (8000,'/health',200,'uvicorn',b''), (8080,'/health',200,'llama.cpp',b'{"status":"ok"}'),
             (3000,'/health',200,'uvicorn',b'{"status":true}'), (4000,'/health/liveliness',200,'uvicorn',b'"I\'m alive!"'), (8188,'/queue',200,'Python/3.12 aiohttp/3.12.15',b'{"queue_running": [], "queue_pending": []}'), (8888,'/api',200,'TornadoServer/6.5.2',b'{"version": "2.17.0"}')]
