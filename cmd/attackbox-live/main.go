@@ -33,59 +33,65 @@ import (
 var webFS embed.FS
 
 const (
-	maxLineLength      = 128 << 10
-	maxPreviewRuns     = 80
-	feedSize           = 300
-	notableFeedSize    = 150
-	flowSize           = 10
-	timelineBuckets    = 60
-	maxLiteLLMChains   = 50
-	maxLiteLLMRequests = 12
-	maxLiteLLMModels   = 10
-	flowOtherSources   = "__other_sources__"
-	flowOtherEndpoints = "__other_endpoints__"
+	maxLineLength       = 128 << 10
+	maxPreviewRuns      = 80
+	feedSize            = 300
+	notableFeedSize     = 150
+	flowSize            = 10
+	timelineBuckets     = 60
+	maxLiteLLMChains    = 50
+	maxLiteLLMRequests  = 12
+	maxLiteLLMModels    = 10
+	maxEngagements      = 50
+	maxEngagementEvents = 32
+	flowOtherSources    = "__other_sources__"
+	flowOtherEndpoints  = "__other_endpoints__"
 )
 
 type event struct {
-	Time              time.Time   `json:"time"`
-	Seq               uint64      `json:"seq"`
-	Kind              string      `json:"kind"`
-	Source            string      `json:"source"`
-	Origin            string      `json:"origin"`
-	IP                string      `json:"ip"`
-	Port              int         `json:"port"`
-	Route             string      `json:"route"`
-	Method            string      `json:"method"`
-	Target            string      `json:"target"`
-	Host              string      `json:"host,omitempty"`
-	UserAgent         string      `json:"user_agent"`
-	Status            int         `json:"status"`
-	Probe             string      `json:"probe"`
-	Proto             string      `json:"proto,omitempty"`
-	Headers           [][2]string `json:"headers,omitempty"`
-	SNI               string      `json:"sni,omitempty"`
-	Outcome           string      `json:"outcome,omitempty"`
-	ContentType       string      `json:"content_type,omitempty"`
-	Model             string      `json:"model,omitempty"`
-	Stream            bool        `json:"stream,omitempty"`
-	Tools             string      `json:"tools,omitempty"`
-	DeclaresTools     bool        `json:"declares_tools,omitempty"`
-	CherryStudioClaim bool        `json:"cherry_studio_claim,omitempty"`
-	ForwardingHeader  bool        `json:"forwarding_header,omitempty"`
-	SystemMsg         bool        `json:"system_msg,omitempty"`
-	MCPMethod         string      `json:"mcp_method,omitempty"`
-	CanaryKey         string      `json:"canary_key,omitempty"`
-	Credential        string      `json:"credential,omitempty"`
-	BodyBytes         int64       `json:"body_bytes"`
-	BodySHA256        string      `json:"body_sha256,omitempty"`
-	BodyTruncated     bool        `json:"body_truncated,omitempty"`
-	RuleName          string      `json:"rule_name,omitempty"`
-	Priority          string      `json:"priority,omitempty"`
-	BlockType         string      `json:"block_type,omitempty"`
-	Body              string      `json:"body,omitempty"`
-	Preview           string      `json:"preview"`
-	HasPrompt         bool        `json:"has_prompt"`
-	Signal            string      `json:"signal,omitempty"`
+	Time              time.Time               `json:"time"`
+	Seq               uint64                  `json:"seq"`
+	Kind              string                  `json:"kind"`
+	Source            string                  `json:"source"`
+	Origin            string                  `json:"origin"`
+	IP                string                  `json:"ip"`
+	Port              int                     `json:"port"`
+	Route             string                  `json:"route"`
+	Method            string                  `json:"method"`
+	Target            string                  `json:"target"`
+	Host              string                  `json:"host,omitempty"`
+	UserAgent         string                  `json:"user_agent"`
+	Status            int                     `json:"status"`
+	Probe             string                  `json:"probe"`
+	Proto             string                  `json:"proto,omitempty"`
+	Headers           [][2]string             `json:"headers,omitempty"`
+	SNI               string                  `json:"sni,omitempty"`
+	Outcome           string                  `json:"outcome,omitempty"`
+	ContentType       string                  `json:"content_type,omitempty"`
+	Model             string                  `json:"model,omitempty"`
+	Stream            bool                    `json:"stream,omitempty"`
+	Tools             string                  `json:"tools,omitempty"`
+	DeclaresTools     bool                    `json:"declares_tools,omitempty"`
+	CherryStudioClaim bool                    `json:"cherry_studio_claim,omitempty"`
+	ForwardingHeader  bool                    `json:"forwarding_header,omitempty"`
+	SystemMsg         bool                    `json:"system_msg,omitempty"`
+	MCPMethod         string                  `json:"mcp_method,omitempty"`
+	CanaryKey         string                  `json:"canary_key,omitempty"`
+	Credential        string                  `json:"credential,omitempty"`
+	BodyBytes         int64                   `json:"body_bytes"`
+	BodySHA256        string                  `json:"body_sha256,omitempty"`
+	BodyTruncated     bool                    `json:"body_truncated,omitempty"`
+	RuleName          string                  `json:"rule_name,omitempty"`
+	Priority          string                  `json:"priority,omitempty"`
+	BlockType         string                  `json:"block_type,omitempty"`
+	Body              string                  `json:"body,omitempty"`
+	Preview           string                  `json:"preview"`
+	HasPrompt         bool                    `json:"has_prompt"`
+	Signal            string                  `json:"signal,omitempty"`
+	RequestID         string                  `json:"-"`
+	ResponseWrite     string                  `json:"-"`
+	ResponseSHA256    string                  `json:"-"`
+	Engagements       []engagementObservation `json:"-"`
 	spanMerged        bool
 }
 
@@ -109,25 +115,62 @@ type liteLLMChain struct {
 	Last                     string           `json:"last"`
 }
 
+type engagementObservation struct {
+	ID              string
+	Event           string
+	IssuedRequestID string
+	Prerequisite    string
+	StateLimited    bool
+	PeerChange      *bool
+}
+
+type engagementEvent struct {
+	Time            string `json:"time"`
+	RequestID       string `json:"request_id,omitempty"`
+	Event           string `json:"event"`
+	Route           string `json:"route,omitempty"`
+	Port            int    `json:"port,omitempty"`
+	ResponseWrite   string `json:"response_write,omitempty"`
+	ResponseSHA256  string `json:"response_sha256,omitempty"`
+	IssuedRequestID string `json:"issued_request_id,omitempty"`
+	Prerequisite    string `json:"prerequisite,omitempty"`
+	PeerChange      *bool  `json:"peer_change,omitempty"`
+	at              time.Time
+}
+
+type engagementTimeline struct {
+	EngagementID string            `json:"engagement_id"`
+	FirstSeen    string            `json:"first_seen"`
+	LastSeen     string            `json:"last_seen"`
+	EventCount   int               `json:"event_count"`
+	StateLimited bool              `json:"state_limited"`
+	Events       []engagementEvent `json:"events"`
+	last         time.Time
+}
+
 func parseCapture(line []byte, port int) (event, bool) {
 	var raw struct {
-		Time          string      `json:"time"`
-		Peer          string      `json:"peer"`
-		Port          int         `json:"port"`
-		Method        string      `json:"method"`
-		Target        string      `json:"target"`
-		Route         string      `json:"route"`
-		Status        int         `json:"status"`
-		Body          string      `json:"body"`
-		BodyBytes     int64       `json:"body_bytes"`
-		BodySHA256    string      `json:"body_sha256"`
-		BodyTruncated bool        `json:"body_truncated"`
-		Host          string      `json:"host"`
-		UA            string      `json:"user_agent"`
-		CT            string      `json:"content_type"`
-		Probe         string      `json:"probe"`
-		Proto         string      `json:"proto"`
-		Headers       [][2]string `json:"headers"`
+		Time          string          `json:"time"`
+		Peer          string          `json:"peer"`
+		Port          int             `json:"port"`
+		Method        string          `json:"method"`
+		Target        string          `json:"target"`
+		Route         string          `json:"route"`
+		Status        int             `json:"status"`
+		Body          string          `json:"body"`
+		BodyBytes     int64           `json:"body_bytes"`
+		BodySHA256    string          `json:"body_sha256"`
+		BodyTruncated bool            `json:"body_truncated"`
+		Host          string          `json:"host"`
+		UA            string          `json:"user_agent"`
+		CT            string          `json:"content_type"`
+		Probe         string          `json:"probe"`
+		Proto         string          `json:"proto"`
+		Headers       [][2]string     `json:"headers"`
+		RequestID     json.RawMessage `json:"request_id"`
+		ResponseWrite json.RawMessage `json:"response_write"`
+		ResponseSHA   json.RawMessage `json:"response_sha256"`
+		Engagements   json.RawMessage `json:"engagements"`
 	}
 	if err := json.Unmarshal(line, &raw); err != nil {
 		return event{}, false
@@ -143,25 +186,29 @@ func parseCapture(line []byte, port int) (event, bool) {
 		raw.BodyBytes = int64(len(raw.Body))
 	}
 	e := event{
-		Time:          t,
-		Kind:          "request",
-		Source:        "capture",
-		IP:            raw.Peer,
-		Port:          port,
-		Method:        raw.Method,
-		Target:        raw.Target,
-		Route:         raw.Route,
-		Status:        raw.Status,
-		Body:          raw.Body,
-		BodyBytes:     raw.BodyBytes,
-		BodySHA256:    raw.BodySHA256,
-		BodyTruncated: raw.BodyTruncated,
-		Host:          raw.Host,
-		UserAgent:     raw.UA,
-		ContentType:   raw.CT,
-		Probe:         raw.Probe,
-		Proto:         raw.Proto,
-		Headers:       raw.Headers,
+		Time:           t,
+		Kind:           "request",
+		Source:         "capture",
+		IP:             raw.Peer,
+		Port:           port,
+		Method:         raw.Method,
+		Target:         raw.Target,
+		Route:          raw.Route,
+		Status:         raw.Status,
+		Body:           raw.Body,
+		BodyBytes:      raw.BodyBytes,
+		BodySHA256:     raw.BodySHA256,
+		BodyTruncated:  raw.BodyTruncated,
+		Host:           raw.Host,
+		UserAgent:      raw.UA,
+		ContentType:    raw.CT,
+		Probe:          raw.Probe,
+		Proto:          raw.Proto,
+		Headers:        raw.Headers,
+		RequestID:      captureIdentifier(raw.RequestID),
+		ResponseWrite:  captureResponseWrite(raw.ResponseWrite),
+		ResponseSHA256: captureResponseSHA256(raw.ResponseSHA),
+		Engagements:    parseEngagementObservations(raw.Engagements),
 	}
 	for _, header := range raw.Headers {
 		switch {
@@ -211,6 +258,109 @@ func parseCapture(line []byte, port int) (event, bool) {
 		e.Preview = cleanPreview(preview)
 	}
 	return e, true
+}
+
+var (
+	engagementIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	responseSHARE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+func captureString(raw json.RawMessage) string {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return value
+}
+
+func captureIdentifier(raw json.RawMessage) string {
+	value := captureString(raw)
+	if !engagementIDRE.MatchString(value) {
+		return ""
+	}
+	return value
+}
+
+func captureResponseWrite(raw json.RawMessage) string {
+	value := captureString(raw)
+	switch value {
+	case "complete_local_write", "partial_local_write", "unknown":
+		return value
+	default:
+		return ""
+	}
+}
+
+func captureResponseSHA256(raw json.RawMessage) string {
+	value := captureString(raw)
+	if !responseSHARE.MatchString(value) {
+		return ""
+	}
+	return value
+}
+
+func optionalCaptureString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", true
+	}
+	if bytes.Equal(raw, []byte("null")) {
+		return "", false
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func parseEngagementObservations(raw json.RawMessage) []engagementObservation {
+	var records []json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &records) != nil {
+		return nil
+	}
+	observations := make([]engagementObservation, 0, len(records))
+	for _, record := range records {
+		var rawObservation struct {
+			ID              string          `json:"id"`
+			Event           string          `json:"event"`
+			IssuedRequestID json.RawMessage `json:"issued_request_id"`
+			Prerequisite    json.RawMessage `json:"prerequisite"`
+			State           json.RawMessage `json:"state"`
+			PeerChange      json.RawMessage `json:"peer_change"`
+		}
+		if json.Unmarshal(record, &rawObservation) != nil || !engagementIDRE.MatchString(rawObservation.ID) ||
+			rawObservation.Event != "loot_issued" && rawObservation.Event != "credential_presented" {
+			continue
+		}
+		state, valid := optionalCaptureString(rawObservation.State)
+		if !valid || state != "" && state != "state_limited" {
+			continue
+		}
+		issuedRequestID, valid := optionalCaptureString(rawObservation.IssuedRequestID)
+		if !valid || issuedRequestID != "" && !engagementIDRE.MatchString(issuedRequestID) {
+			continue
+		}
+		prerequisite, valid := optionalCaptureString(rawObservation.Prerequisite)
+		if !valid || prerequisite != "" && prerequisite != "prerequisite_not_finalized" && prerequisite != "partial_local_write" {
+			continue
+		}
+		observation := engagementObservation{
+			ID: rawObservation.ID, Event: rawObservation.Event, StateLimited: state == "state_limited",
+			IssuedRequestID: issuedRequestID, Prerequisite: prerequisite,
+		}
+		if len(rawObservation.PeerChange) > 0 {
+			if bytes.Equal(rawObservation.PeerChange, []byte("null")) {
+				continue
+			}
+			var peerChange bool
+			if json.Unmarshal(rawObservation.PeerChange, &peerChange) != nil {
+				continue
+			}
+			observation.PeerChange = &peerChange
+		}
+		observations = append(observations, observation)
+	}
+	return observations
 }
 
 func parseOTLP(line []byte, port int) ([]event, bool) {
@@ -634,6 +784,7 @@ type viewState struct {
 	AIActivity      []map[string]any          `json:"ai_activity"`
 	LiteLLMChains   []liteLLMChain            `json:"litellm_chains"`
 	Chains          []map[string]any          `json:"chains"`
+	Engagements     []engagementTimeline      `json:"engagements"`
 	HostSecurity    map[string]any            `json:"host_security"`
 	TestEnv         map[string]any            `json:"test_env"`
 	SourcesStatus   map[string]map[string]any `json:"sources_status"`
@@ -1023,10 +1174,113 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		AIActivity:      aiActivity,
 		LiteLLMChains:   liteLLMChains,
 		Chains:          chains,
+		Engagements:     buildEngagements(filtered),
 		HostSecurity:    hostSec,
 		TestEnv:         testEnv,
 		SourcesStatus:   status.get(),
 	}
+}
+
+func buildEngagements(events []event) []engagementTimeline {
+	byID := make(map[string]*engagementTimeline)
+	for _, capture := range events {
+		if capture.Kind != "request" || capture.Source != "capture" {
+			continue
+		}
+		for _, observation := range capture.Engagements {
+			if !engagementIDRE.MatchString(observation.ID) ||
+				observation.Event != "loot_issued" && observation.Event != "credential_presented" {
+				continue
+			}
+			timeline := byID[observation.ID]
+			if timeline == nil {
+				timeline = &engagementTimeline{EngagementID: observation.ID}
+				byID[observation.ID] = timeline
+			}
+			item := engagementEvent{
+				Time: capture.Time.UTC().Format(time.RFC3339Nano), Event: observation.Event,
+				Port: capture.Port, PeerChange: observation.PeerChange, at: capture.Time,
+			}
+			if engagementIDRE.MatchString(capture.RequestID) {
+				item.RequestID = capture.RequestID
+			}
+			if engagementIDRE.MatchString(observation.IssuedRequestID) {
+				item.IssuedRequestID = observation.IssuedRequestID
+			}
+			if len(capture.Route) <= 2048 && !strings.ContainsAny(capture.Route, "?#") {
+				valid := true
+				for _, r := range capture.Route {
+					if r < 0x20 || r == 0x7f {
+						valid = false
+						break
+					}
+				}
+				if valid {
+					item.Route = capture.Route
+				}
+			}
+			if item.Port < 1 || item.Port > 65535 {
+				item.Port = 0
+			}
+			switch capture.ResponseWrite {
+			case "complete_local_write", "partial_local_write", "unknown":
+				item.ResponseWrite = capture.ResponseWrite
+			}
+			if responseSHARE.MatchString(capture.ResponseSHA256) {
+				item.ResponseSHA256 = capture.ResponseSHA256
+			}
+			switch observation.Prerequisite {
+			case "prerequisite_not_finalized", "partial_local_write":
+				item.Prerequisite = observation.Prerequisite
+			}
+			timeline.Events = append(timeline.Events, item)
+			timeline.StateLimited = timeline.StateLimited || observation.StateLimited
+		}
+	}
+
+	timelines := make([]engagementTimeline, 0, len(byID))
+	for _, timeline := range byID {
+		sort.SliceStable(timeline.Events, func(i, j int) bool {
+			a, b := timeline.Events[i], timeline.Events[j]
+			if !a.at.Equal(b.at) {
+				return a.at.Before(b.at)
+			}
+			for _, key := range [][2]string{
+				{a.RequestID, b.RequestID}, {a.Event, b.Event}, {a.IssuedRequestID, b.IssuedRequestID},
+				{a.Route, b.Route}, {a.ResponseWrite, b.ResponseWrite}, {a.ResponseSHA256, b.ResponseSHA256},
+				{a.Prerequisite, b.Prerequisite},
+			} {
+				if key[0] != key[1] {
+					return key[0] < key[1]
+				}
+			}
+			if a.Port != b.Port {
+				return a.Port < b.Port
+			}
+			if (a.PeerChange == nil) != (b.PeerChange == nil) {
+				return a.PeerChange == nil
+			}
+			return a.PeerChange != nil && b.PeerChange != nil && !*a.PeerChange && *b.PeerChange
+		})
+		timeline.EventCount = len(timeline.Events)
+		timeline.FirstSeen = timeline.Events[0].Time
+		timeline.LastSeen = timeline.Events[len(timeline.Events)-1].Time
+		timeline.last = timeline.Events[len(timeline.Events)-1].at
+		if len(timeline.Events) > maxEngagementEvents {
+			timeline.Events = timeline.Events[len(timeline.Events)-maxEngagementEvents:]
+		}
+		timelines = append(timelines, *timeline)
+	}
+	sort.Slice(timelines, func(i, j int) bool {
+		if !timelines[i].last.Equal(timelines[j].last) {
+			return timelines[i].last.After(timelines[j].last)
+		}
+		return timelines[i].EngagementID < timelines[j].EngagementID
+	})
+	if len(timelines) > maxEngagements {
+		timelines = timelines[:maxEngagements]
+	}
+	return timelines
 }
 
 func notableSignal(e event) string {

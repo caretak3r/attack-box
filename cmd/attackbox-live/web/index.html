@@ -81,6 +81,24 @@
     <div class="scroll"><table id="chains"></table></div>
   </section>
 
+  <section aria-labelledby="engagements-title" aria-describedby="engagements-help">
+    <h2 id="engagements-title">Engagement timelines</h2>
+    <p class="hint" id="engagements-help">Links credential issuance to later presentation. A complete local write means the gateway writer accepted every offered byte and started hashing before writing; it does not prove client receipt, reading, or SDK execution. Missing evidence is not abandonment.</p>
+    <input type="search" id="eq" class="eq-search" placeholder="event:credential_presented -limited:true last:6h port:3000, or any word" aria-label="Search engagement events" autocomplete="off" spellcheck="false">
+    <p class="hint">Fields: engagement, event, write, prerequisite, port, route, request, issued, sha, peer_change, limited. The same field twice means OR; different fields mean AND. Prefix <code>-</code> to exclude. <code>last:1h</code> and <code>last:1d</code> count back from the newest event. Other words match any field.</p>
+    <div class="facets" id="eq-facets" role="group" aria-label="Field filters"></div>
+    <div class="section-head">
+      <span class="trail-meta" id="eq-count" aria-live="polite"></span>
+      <span class="eq-actions">
+        <button type="button" id="eq-clear" hidden>Clear search</button>
+        <button type="button" id="eq-sort">Newest first</button>
+      </span>
+    </div>
+    <div class="eq-hist" id="eq-hist" hidden></div>
+    <div class="scroll engagements" id="engagements"></div>
+    <p><button type="button" id="eq-more" hidden></button></p>
+  </section>
+
   <section aria-labelledby="security-title">
     <h2 id="security-title">Host security</h2>
     <div class="scroll"><table id="host-security"></table></div>

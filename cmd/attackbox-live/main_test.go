@@ -23,6 +23,183 @@ func TestParseCapture(t *testing.T) {
 	}
 }
 
+func TestParseCaptureEngagementEvidence(t *testing.T) {
+	requestID := "00000000-0000-4000-8000-000000000001"
+	engagementID := "00000000-0000-4000-8000-000000000010"
+	digest := strings.Repeat("ab", 32)
+	line := fmt.Sprintf(`{"time":"2026-12-02T10:00:00Z","request_id":%q,"peer":"127.0.0.1","method":"GET","target":"/v1/models?token=raw-loot-value","route":"/v1/models","status":200,"port":443,"response_write":"complete_local_write","response_sha256":%q,"loot":["raw-loot-value"],"engagements":[{"id":%q,"event":"loot_issued","issued_request_id":%q}]}`, requestID, digest, engagementID, requestID)
+	e, ok := parseCapture([]byte(line), 443)
+	if !ok {
+		t.Fatal("parse failed")
+	}
+	if e.RequestID != requestID || e.ResponseWrite != "complete_local_write" || e.ResponseSHA256 != digest {
+		t.Fatalf("response evidence = %q, %q, %q", e.RequestID, e.ResponseWrite, e.ResponseSHA256)
+	}
+	if len(e.Engagements) != 1 || e.Engagements[0].ID != engagementID || e.Engagements[0].IssuedRequestID != requestID {
+		t.Fatalf("engagement observations = %+v", e.Engagements)
+	}
+
+	malformed := fmt.Sprintf(`{"time":"2026-12-02T10:00:00Z","request_id":42,"peer":"127.0.0.1","route":"/v1/models","response_write":42,"response_sha256":"not-a-digest","engagements":[{"id":%q,"event":"unknown"},{"id":%q,"event":"loot_issued","peer_change":"yes"},{"id":%q,"event":"loot_issued","state":"corrupt"},{"id":%q,"event":"loot_issued","state":null},{"id":%q,"event":"loot_issued","prerequisite":null},{"id":%q,"event":"loot_issued","issued_request_id":null},{"id":%q,"event":"loot_issued","peer_change":null}]}`, engagementID, engagementID, engagementID, engagementID, engagementID, engagementID, engagementID)
+	e, ok = parseCapture([]byte(malformed), 443)
+	if !ok || e.Route != "/v1/models" {
+		t.Fatalf("malformed engagement data rejected the capture: ok=%v event=%+v", ok, e)
+	}
+	if e.RequestID != "" || e.ResponseWrite != "" || e.ResponseSHA256 != "" || len(e.Engagements) != 0 {
+		t.Fatalf("malformed engagement evidence retained: %+v", e)
+	}
+}
+
+func TestEngagementTimelineAggregationFiltersAndPrivacy(t *testing.T) {
+	issueID := "00000000-0000-4000-8000-000000000001"
+	presentID := "00000000-0000-4000-8000-000000000002"
+	engagementID := "00000000-0000-4000-8000-000000000010"
+	digest := strings.Repeat("cd", 32)
+	issueLine := fmt.Sprintf(`{"time":"2026-12-02T10:00:00Z","request_id":%q,"peer":"127.0.0.1","method":"GET","target":"/v1/models?token=raw-loot-value","route":"/v1/models","status":200,"port":443,"response_write":"complete_local_write","response_sha256":%q,"loot":["raw-loot-value"],"engagements":[{"id":%q,"event":"loot_issued","issued_request_id":%q}]}`, issueID, digest, engagementID, issueID)
+	presentLine := fmt.Sprintf(`{"time":"2026-12-02T10:01:00Z","request_id":%q,"peer":"127.0.0.1","method":"POST","target":"/v1/chat/completions","route":"/v1/chat/completions","status":200,"port":4000,"body":"raw-body-value","user_agent":"raw-agent","response_write":"unknown","engagements":[{"id":%q,"event":"credential_presented","issued_request_id":%q,"prerequisite":"partial_local_write","state":"state_limited","peer_change":true}]}`, presentID, engagementID, issueID)
+	issued, ok := parseCapture([]byte(issueLine), 443)
+	if !ok {
+		t.Fatal("issuance parse failed")
+	}
+	presented, ok := parseCapture([]byte(presentLine), 4000)
+	if !ok {
+		t.Fatal("presentation parse failed")
+	}
+	st := newStore(100)
+	st.add(presented) // Insert out of order to exercise event sorting.
+	st.add(issued)
+	now := time.Date(2026, 12, 2, 10, 2, 0, 0, time.UTC)
+
+	v := st.state(now, time.Hour, "all", "", "", "", 0, []int{443, 4000}, &sourceStatus{})
+	if len(v.Engagements) != 1 {
+		t.Fatalf("engagements = %+v, want one", v.Engagements)
+	}
+	timeline := v.Engagements[0]
+	if timeline.EngagementID != engagementID || timeline.EventCount != 2 || !timeline.StateLimited ||
+		timeline.FirstSeen != "2026-12-02T10:00:00Z" || timeline.LastSeen != "2026-12-02T10:01:00Z" {
+		t.Fatalf("timeline summary = %+v", timeline)
+	}
+	if len(timeline.Events) != 2 || timeline.Events[0].RequestID != issueID || timeline.Events[1].RequestID != presentID {
+		t.Fatalf("timeline events = %+v", timeline.Events)
+	}
+	issue := timeline.Events[0]
+	if issue.ResponseWrite != "complete_local_write" || issue.ResponseSHA256 != digest || issue.Route != "/v1/models" || issue.Port != 443 {
+		t.Errorf("issuance event = %+v", issue)
+	}
+	presentation := timeline.Events[1]
+	if presentation.IssuedRequestID != issueID || presentation.Prerequisite != "partial_local_write" ||
+		presentation.PeerChange == nil || !*presentation.PeerChange || presentation.ResponseWrite != "unknown" {
+		t.Errorf("presentation event = %+v", presentation)
+	}
+
+	for _, test := range []struct {
+		name                        string
+		who, ip, endpoint, q        string
+		port                        int
+		window                      time.Duration
+		wantEngagements, wantEvents int
+	}{
+		{name: "default internet", who: "internet", window: time.Hour},
+		{name: "test", who: "own", window: time.Hour, wantEngagements: 1, wantEvents: 2},
+		{name: "both", who: "all", window: time.Hour, wantEngagements: 1, wantEvents: 2},
+		{name: "source", who: "all", ip: "127.0.0.1", window: time.Hour, wantEngagements: 1, wantEvents: 2},
+		{name: "other source", who: "all", ip: "192.0.2.1", window: time.Hour},
+		{name: "endpoint", who: "all", endpoint: "/v1/models", window: time.Hour, wantEngagements: 1, wantEvents: 1},
+		{name: "port", who: "all", port: 443, window: time.Hour, wantEngagements: 1, wantEvents: 1},
+		{name: "text", who: "all", q: "raw-body-value", window: time.Hour, wantEngagements: 1, wantEvents: 1},
+		{name: "window", who: "all", window: 10 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := st.state(now, test.window, test.who, test.ip, test.endpoint, test.q, test.port, []int{443, 4000}, &sourceStatus{})
+			if len(got.Engagements) != test.wantEngagements {
+				t.Fatalf("engagements = %d, want %d", len(got.Engagements), test.wantEngagements)
+			}
+			if test.wantEngagements == 1 && got.Engagements[0].EventCount != test.wantEvents {
+				t.Errorf("event count = %d, want %d", got.Engagements[0].EventCount, test.wantEvents)
+			}
+		})
+	}
+
+	data, err := json.Marshal(v.Engagements)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"raw-loot-value", "raw-body-value", "raw-agent", "127.0.0.1", "/v1/models?token="} {
+		if strings.Contains(string(data), secret) {
+			t.Errorf("engagement JSON contains forbidden value %q: %s", secret, data)
+		}
+	}
+	var output []map[string]any
+	if err := json.Unmarshal(data, &output); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range output[0]["events"].([]any) {
+		fields := event.(map[string]any)
+		for _, forbidden := range []string{"peer", "body", "target", "loot", "headers", "user_agent"} {
+			if _, present := fields[forbidden]; present {
+				t.Errorf("engagement event contains %q: %s", forbidden, data)
+			}
+		}
+	}
+
+	legacy := newStore(10)
+	legacy.add(event{Time: now, Kind: "request", Source: "capture", IP: "192.0.2.2", Origin: "internet"})
+	legacyState := legacy.state(now, time.Hour, "all", "", "", "", 0, nil, &sourceStatus{})
+	if legacyState.Engagements == nil || len(legacyState.Engagements) != 0 {
+		t.Errorf("legacy engagements = %#v, want empty array", legacyState.Engagements)
+	}
+}
+
+func TestEngagementTimelineOrderingAndBounds(t *testing.T) {
+	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	var events []event
+	for i := range maxEngagements + 5 {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+100)
+		events = append(events, event{
+			Time: base.Add(time.Duration(i) * time.Second), Kind: "request", Source: "capture", RequestID: id,
+			Engagements: []engagementObservation{{ID: id, Event: "loot_issued"}},
+		})
+	}
+	timelines := buildEngagements(events)
+	if len(timelines) != maxEngagements {
+		t.Fatalf("engagement count = %d, want %d", len(timelines), maxEngagements)
+	}
+	if timelines[0].EngagementID != "00000000-0000-4000-8000-000000000154" ||
+		timelines[len(timelines)-1].EngagementID != "00000000-0000-4000-8000-000000000105" {
+		t.Errorf("last-seen ordering or bound is wrong: first %q last %q", timelines[0].EngagementID, timelines[len(timelines)-1].EngagementID)
+	}
+
+	tied := []event{
+		{Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: "00000000-0000-4000-8000-000000000002", Event: "loot_issued"}}},
+		{Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: "00000000-0000-4000-8000-000000000001", Event: "loot_issued"}}},
+	}
+	timelines = buildEngagements(tied)
+	if timelines[0].EngagementID != "00000000-0000-4000-8000-000000000001" {
+		t.Errorf("engagement ID tie-break = %q", timelines[0].EngagementID)
+	}
+
+	engagementID := "00000000-0000-4000-8000-000000000010"
+	events = nil
+	for i := maxEngagementEvents + 3; i >= 1; i-- {
+		requestID := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		events = append(events, event{
+			Time: base.Add(time.Duration(i) * time.Second), Kind: "request", Source: "capture", RequestID: requestID,
+			Engagements: []engagementObservation{{ID: engagementID, Event: "loot_issued", IssuedRequestID: requestID}},
+		})
+	}
+	timeline := buildEngagements(events)[0]
+	if timeline.EventCount != maxEngagementEvents+3 || len(timeline.Events) != maxEngagementEvents {
+		t.Fatalf("event bounds = count %d, retained %d", timeline.EventCount, len(timeline.Events))
+	}
+	if timeline.Events[0].RequestID != "00000000-0000-4000-8000-000000000004" ||
+		timeline.Events[len(timeline.Events)-1].RequestID != "00000000-0000-4000-8000-000000000035" {
+		t.Errorf("retained events = first %q last %q", timeline.Events[0].RequestID, timeline.Events[len(timeline.Events)-1].RequestID)
+	}
+	if timeline.FirstSeen != base.Add(time.Second).Format(time.RFC3339Nano) ||
+		timeline.LastSeen != base.Add(35*time.Second).Format(time.RFC3339Nano) {
+		t.Errorf("timeline range = %s to %s", timeline.FirstSeen, timeline.LastSeen)
+	}
+}
+
 func TestParseOTLP(t *testing.T) {
 	// Real OTLP/JSON shape from fileexporter (protojson)
 	line := `{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"attackbox-public-443"}}]},"scopeSpans":[{"spans":[{"name":"public.connection","startTimeUnixNano":"1700000000000000000","attributes":[{"key":"client.address","value":{"stringValue":"203.0.113.5"}},{"key":"server.port","value":{"intValue":"443"}},{"key":"attackbox.connection.outcome","value":{"stringValue":"tls_failed"}},{"key":"attackbox.tls.sni","value":{"stringValue":"unknown"}}]}]}]}]}`
@@ -1111,7 +1288,7 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 	requireFields("state", state,
 		"now", "since", "internet_events", "test_events", "internet_sources", "test_sources",
 		"sources", "endpoints", "ports", "timeline", "flow", "feed", "notable_feed", "ai_activity",
-		"litellm_chains", "chains", "host_security", "test_env", "sources_status",
+		"litellm_chains", "chains", "engagements", "host_security", "test_env", "sources_status",
 	)
 	if state["internet_events"] != float64(8) || state["test_events"] != float64(1) {
 		t.Errorf("totals = internet %v, test %v; want 8, 1", state["internet_events"], state["test_events"])
