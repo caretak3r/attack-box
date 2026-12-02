@@ -40,6 +40,15 @@
     <div id="flow"></div>
   </section>
 
+  <section aria-labelledby="trail-title" aria-describedby="trail-help">
+    <div class="section-head">
+      <h2 id="trail-title">Live request trail</h2>
+      <span class="trail-meta" id="trail-meta"></span>
+    </div>
+    <p class="hint" id="trail-help">Live stream of requests we care about (AI chat, prompts, tool calls, MCP, exploit chains, ComfyUI, credentials, and payloads). Select any line to inspect in the right-hand panel.</p>
+    <div class="log-box" id="trail" role="log" aria-live="polite" aria-label="Live trail of notable requests"></div>
+  </section>
+
   <section aria-labelledby="ports-title">
     <h2 id="ports-title">Listener ports</h2>
     <div class="scroll"><table id="ports"></table></div>

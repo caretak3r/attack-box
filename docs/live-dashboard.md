@@ -94,6 +94,7 @@ The page shows internet data by default. Select **Test** or **Both** to see your
 | Internet and test | Counts request and pre-HTTP connection events and sources for each origin. Host security and shipper-only events do not enter these totals. The page shows internet traffic only, until you select **Test** or **Both**. Rows from your own addresses carry the label `test`. |
 | Listener ports | Shows traffic on each configured listener port with request count, pre-HTTP connection count, source count, and last seen time. Select a port to see only its traffic. |
 | Sources to endpoints | Shows which source addresses reached which port and endpoint. Line width shows the event count. Select a source or an endpoint to see only its traffic. |
+| Live request trail | Shows a scrolling trail of notable incoming requests (tools, MCP, exploit chains, ComfyUI, prompts, canaries, 413s, chat, and bodies) under the graph. Select a line to open it in the right-hand panel. |
 | Sources and Endpoints tables | Show the same data as text, with counts, the last time seen, and the most used user-agent. |
 | LiteLLM chat chains | Groups captured chat requests on port 4000 by the TCP peer. Select a request time to open its captured event. |
 | Requests and connections | Shows the newest 300 events in the selection. **Prompt in body** highlights timestamps with captured user input. Select a marked time for the user prompt preview and full request. A POST, a generic body preview, or a route label alone does not earn a marker. |

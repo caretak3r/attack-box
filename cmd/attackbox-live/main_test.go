@@ -1110,7 +1110,7 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 
 	requireFields("state", state,
 		"now", "since", "internet_events", "test_events", "internet_sources", "test_sources",
-		"sources", "endpoints", "ports", "timeline", "flow", "feed", "ai_activity",
+		"sources", "endpoints", "ports", "timeline", "flow", "feed", "notable_feed", "ai_activity",
 		"litellm_chains", "chains", "host_security", "test_env", "sources_status",
 	)
 	if state["internet_events"] != float64(8) || state["test_events"] != float64(1) {
@@ -1147,6 +1147,11 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 		"time", "seq", "kind", "source", "origin", "ip", "port", "method", "target",
 		"status", "route", "user_agent", "body_bytes", "preview", "has_prompt", "probe",
 	)
+	notableItem := asObject("notable_feed item", asArray("notable_feed", state["notable_feed"])[0])
+	requireFields("notable_feed item", notableItem, "time", "seq", "ip", "port", "method", "target", "signal")
+	if _, hasBody := notableItem["body"]; hasBody {
+		t.Errorf("notable_feed item unexpectedly included raw body")
+	}
 
 	source := asObject("source", asArray("sources", state["sources"])[0])
 	requireFields("source", source, "ip", "own", "count", "last", "ua")
@@ -1213,5 +1218,68 @@ func TestModelAndStreamFromBody(t *testing.T) {
 	}
 	if !e.Stream {
 		t.Error("stream = false, want true")
+	}
+}
+
+func TestNotableFeedFiltersNoiseAndClassifiesSignals(t *testing.T) {
+	now := time.Now().UTC()
+	st := newStore(1000)
+	add := func(offsetSec int, e event) {
+		e.Time = now.Add(time.Duration(offsetSec) * time.Second)
+		st.add(e)
+	}
+
+	// Background noise that must NOT appear in notable_feed.
+	add(1, event{Kind: "connection", Source: "otel", IP: "192.0.2.10", Port: 443, Outcome: "tls_failed"})
+	add(2, event{Kind: "request", Source: "capture", IP: "192.0.2.10", Port: 80, Route: "/", Method: "GET", Target: "/", Status: 200})
+	add(3, event{Kind: "request", Source: "capture", IP: "192.0.2.10", Port: 80, Route: "/.env", Method: "GET", Target: "/.env", Status: 200, Probe: "env_file"})
+	add(4, event{Kind: "request", Source: "capture", IP: "192.0.2.10", Port: 80, Route: "/unmatched", Method: "GET", Target: "/wp-login.php", Status: 404, Probe: "wordpress"})
+	add(5, event{Kind: "request", Source: "capture", IP: "192.0.2.10", Port: 11434, Route: "/v1/models", Method: "GET", Target: "/v1/models", Status: 200})
+	add(6, event{Kind: "request", Source: "capture", IP: "192.0.2.10", Port: 8000, Route: "/health", Method: "GET", Target: "/health", Status: 200})
+
+	// Notable signals (one per category), newest last.
+	add(10, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 80, Route: "/unmatched", Method: "POST", Target: "/custom", Status: 404, BodyBytes: 12, Body: `hello=world`})
+	add(11, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 11434, Route: "/unmatched", Method: "GET", Target: "/v1/custom-ai", Status: 404, Probe: "llm_api"})
+	add(12, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 4000, Route: "/v1/chat/completions", Method: "POST", Target: "/v1/chat/completions", Status: 200, Model: "gpt-4o"})
+	add(13, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 4000, Route: "/v1/chat/completions", Method: "POST", Target: "/v1/chat/completions", Status: 413, BodyBytes: 65536})
+	add(14, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 4000, Route: "/v1/models", Method: "GET", Target: "/v1/models", Status: 200, CanaryKey: "sk-canary"})
+	add(15, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 11434, Route: "/api/generate", Method: "POST", Target: "/api/generate", Status: 200, HasPrompt: true, Preview: "hi", Body: `{"prompt":"hi"}`, BodyBytes: 15})
+	add(16, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 8188, Route: "/prompt", Method: "POST", Target: "/prompt", Status: 200, BodyBytes: 20, Body: `{"prompt":{}}`})
+	add(17, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 3000, Route: "/api/v1/tools/create", Method: "POST", Target: "/api/v1/tools/create", Status: 200, BodyBytes: 10})
+	add(18, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 8080, Route: "/mcp", Method: "POST", Target: "/mcp", Status: 200, MCPMethod: "tools/call"})
+	add(19, event{Kind: "request", Source: "capture", IP: "192.0.2.20", Port: 4000, Route: "/v1/chat/completions", Method: "POST", Target: "/v1/chat/completions", Status: 200, DeclaresTools: true, Tools: "Bash,Read", Body: `{"tools":[{"name":"Bash"},{"name":"Read"}]}`, BodyBytes: 42})
+
+	status := &sourceStatus{}
+	state := st.state(now.Add(30*time.Second), time.Hour, "internet", "", "", "", 0, []int{80, 3000, 4000, 8000, 8080, 8188, 11434}, status)
+
+	want := []string{"tools", "mcp", "exploit", "comfyui", "prompt", "canary", "413", "chat", "ai-probe", "payload"}
+	if len(state.NotableFeed) != len(want) {
+		t.Fatalf("notable_feed len = %d, want %d: %+v", len(state.NotableFeed), len(want), state.NotableFeed)
+	}
+	for i, w := range want {
+		got := state.NotableFeed[i]
+		if got.Signal != w {
+			t.Errorf("notable_feed[%d].Signal = %q, want %q (route=%q)", i, got.Signal, w, got.Route)
+		}
+		if got.Body != "" {
+			t.Errorf("notable_feed[%d].Body = %q, want empty", i, got.Body)
+		}
+		full, ok := st.event(got.Seq)
+		if !ok {
+			t.Fatalf("st.event(%d) missing", got.Seq)
+		}
+		if w == "prompt" && full.Body == "" {
+			t.Errorf("st.event(%d) lost raw body", got.Seq)
+		}
+	}
+
+	// Filters apply to notable_feed.
+	portState := st.state(now.Add(30*time.Second), time.Hour, "internet", "", "", "", 8080, []int{8080}, status)
+	if len(portState.NotableFeed) != 1 || portState.NotableFeed[0].Signal != "mcp" {
+		t.Errorf("port-filtered notable_feed = %+v, want single mcp event", portState.NotableFeed)
+	}
+	qState := st.state(now.Add(30*time.Second), time.Hour, "internet", "", "", "Bash", 0, []int{4000}, status)
+	if len(qState.NotableFeed) != 1 || qState.NotableFeed[0].Signal != "tools" {
+		t.Errorf("query-filtered notable_feed = %+v, want single tools event", qState.NotableFeed)
 	}
 }

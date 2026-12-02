@@ -36,6 +36,7 @@ const (
 	maxLineLength      = 128 << 10
 	maxPreviewRuns     = 80
 	feedSize           = 300
+	notableFeedSize    = 150
 	flowSize           = 10
 	timelineBuckets    = 60
 	maxLiteLLMChains   = 50
@@ -84,6 +85,7 @@ type event struct {
 	Body              string      `json:"body,omitempty"`
 	Preview           string      `json:"preview"`
 	HasPrompt         bool        `json:"has_prompt"`
+	Signal            string      `json:"signal,omitempty"`
 	spanMerged        bool
 }
 
@@ -628,6 +630,7 @@ type viewState struct {
 	Timeline        [][2]int                  `json:"timeline"`
 	Flow            map[string]any            `json:"flow"`
 	Feed            []event                   `json:"feed"`
+	NotableFeed     []event                   `json:"notable_feed"`
 	AIActivity      []map[string]any          `json:"ai_activity"`
 	LiteLLMChains   []liteLLMChain            `json:"litellm_chains"`
 	Chains          []map[string]any          `json:"chains"`
@@ -709,6 +712,19 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		e := filtered[i]
 		e.Body = ""
 		feed = append(feed, e)
+	}
+	notableFeed := make([]event, 0, min(len(filtered), notableFeedSize))
+	for _, e := range filtered {
+		sig := notableSignal(e)
+		if sig == "" {
+			continue
+		}
+		e.Signal = sig
+		e.Body = ""
+		notableFeed = append(notableFeed, e)
+		if len(notableFeed) >= notableFeedSize {
+			break
+		}
 	}
 	srcAgg := make(map[string]map[string]any)
 	for _, e := range filtered {
@@ -1003,12 +1019,52 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		Timeline:        timeline,
 		Flow:            flow,
 		Feed:            feed,
+		NotableFeed:     notableFeed,
 		AIActivity:      aiActivity,
 		LiteLLMChains:   liteLLMChains,
 		Chains:          chains,
 		HostSecurity:    hostSec,
 		TestEnv:         testEnv,
 		SourcesStatus:   status.get(),
+	}
+}
+
+func notableSignal(e event) string {
+	if e.Kind != "request" {
+		return ""
+	}
+	r := e.Route
+	switch {
+	case e.DeclaresTools || e.Tools != "":
+		return "tools"
+	case e.MCPMethod != "" || r == "/mcp" || strings.HasPrefix(r, "/mcp/") || strings.HasPrefix(r, "/mcp-rest/"):
+		return "mcp"
+	case strings.Contains(r, "/tools/") || strings.Contains(r, "/functions/") ||
+		strings.HasPrefix(r, "/api/v1/auths/") || strings.HasPrefix(r, "/api/v1/configs/") ||
+		r == "/openai/config" || strings.HasPrefix(r, "/key/") ||
+		strings.HasPrefix(r, "/config/") || strings.HasPrefix(r, "/spend/") ||
+		r == "/api/chat/completions":
+		return "exploit"
+	case r == "/prompt" || r == "/api/prompt" || r == "/upload/image" ||
+		r == "/object_info" || r == "/system_stats" || r == "/queue" || r == "/history":
+		return "comfyui"
+	case e.HasPrompt:
+		return "prompt"
+	case e.CanaryKey != "" || e.Credential != "":
+		return "canary"
+	case e.Status == http.StatusRequestEntityTooLarge:
+		return "413"
+	case e.Model != "" || e.SystemMsg || e.Stream || e.CherryStudioClaim ||
+		strings.Contains(r, "/chat") || strings.Contains(r, "/completions") ||
+		strings.Contains(r, "/messages") || strings.Contains(r, "/generate") ||
+		strings.Contains(r, "/responses") || strings.Contains(r, "/embed"):
+		return "chat"
+	case e.Probe == "llm_api":
+		return "ai-probe"
+	case e.BodyBytes > 0:
+		return "payload"
+	default:
+		return ""
 	}
 }
 

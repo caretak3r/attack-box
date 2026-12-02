@@ -18,7 +18,7 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const count = (n) => n.toLocaleString('en-US');
 const plural = (n, word) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
 
-const view = { window: '1h', who: '', q: '', ip: '', endpoint: '', port: 0, paused: false, feedKey: '', selected: 0, opener: null };
+const view = { window: '1h', who: '', q: '', ip: '', endpoint: '', port: 0, paused: false, feedKey: '', trailKey: '', selected: 0, opener: null };
 const windows = [['15m', '15 min'], ['1h', '1 h'], ['6h', '6 h'], ['24h', '24 h'], ['7d', '7 d']];
 
 const drawn = {};
@@ -287,6 +287,54 @@ function renderFlow(v) {
   box.replaceChildren(graph);
 }
 
+function renderTrail(v) {
+  const list = v.notable_feed || [];
+  const key = `${view.window}|${view.who}|${view.q}|${view.ip}|${view.endpoint}|${view.port}|${view.selected}|${list.length}|${list[0] ? list[0].seq : 0}`;
+  if (key === view.trailKey) return;
+  view.trailKey = key;
+  $('trail-meta').textContent = `${plural(list.length, 'notable request')} · newest first`;
+  const box = $('trail');
+  if (!list.length) {
+    box.replaceChildren(el('p', 'empty', 'No notable requests in this selection yet.'));
+    return;
+  }
+  const rows = list.map((e) => {
+    const rowEl = el('div', 'log-row');
+    if (e.seq === view.selected) rowEl.classList.add('selected');
+
+    const timeBtn = el('button', 'link', clock(e.time));
+    timeBtn.type = 'button';
+    timeBtn.title = `${e.time} · Open full event`;
+    timeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openDetail(e.seq, timeBtn);
+    });
+
+    const sig = el('span', `sig sig-${e.signal || 'payload'}`, e.signal || 'request');
+    const port = el('span', 'log-port', `:${e.port}`);
+    const srcBtn = ipButton(e.ip, e.origin === 'test');
+    srcBtn.addEventListener('click', (ev) => ev.stopPropagation());
+
+    const main = el('span', 'log-main');
+    main.append(el('span', 'method', e.method || '?'), document.createTextNode(e.target || e.route));
+    const notes = [];
+    if (e.tools) notes.push(`tools:[${clip(e.tools, 36)}]`);
+    if (e.mcp_method) notes.push(`mcp:${e.mcp_method}`);
+    if (e.model) notes.push(`model:${clip(e.model, 32)}`);
+    if (e.preview) notes.push(clip(e.preview, 72));
+    if (notes.length) {
+      main.append(el('span', 'log-snippet', `· ${notes.join(' · ')}`));
+    }
+
+    const status = el('span', e.status ? `num s${Math.floor(e.status / 100)}` : 'num', e.status ? String(e.status) : '');
+
+    rowEl.append(timeBtn, sig, port, srcBtn, main, status);
+    rowEl.addEventListener('click', () => openDetail(e.seq, timeBtn));
+    return rowEl;
+  });
+  box.replaceChildren(...rows);
+}
+
 function renderTables(v) {
   if (changed('sources-table', v.sources)) {
     const rows = v.sources.slice(0, 20).map((r) => {
@@ -372,6 +420,7 @@ async function openDetail(seq, opener) {
   view.selected = seq;
   view.opener = opener;
   view.feedKey = '';
+  view.trailKey = '';
   const box = $('detail');
   const head = el('header');
   const title = el('h2', '', e.kind === 'connection' ? `Connection: ${e.outcome}` : e.kind === 'security' ? `Security: ${e.rule_name || e.block_type}` : `${e.method} ${e.target || e.route}`);
@@ -551,6 +600,7 @@ async function tick(force) {
     try { renderTotals(v); } catch (e) { console.error('renderTotals:', e); }
     try { renderTimeline(v); } catch (e) { console.error('renderTimeline:', e); }
     try { renderFlow(v); } catch (e) { console.error('renderFlow:', e); }
+    try { renderTrail(v); } catch (e) { console.error('renderTrail:', e); }
     try { renderPorts(v); } catch (e) { console.error('renderPorts:', e); }
     try { renderTables(v); } catch (e) { console.error('renderTables:', e); }
     try { renderAIActivity(v); } catch (e) { console.error('renderAIActivity:', e); }

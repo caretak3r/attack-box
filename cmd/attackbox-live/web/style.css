@@ -144,6 +144,49 @@ main { padding: 4px 20px 48px; }
 #flow path:hover { opacity: 0.9; }
 .empty { margin: 0; padding: 18px 14px; color: var(--muted); max-width: 72ch; }
 
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.trail-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.log-box {
+  max-height: 290px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.log-row {
+  display: grid;
+  grid-template-columns: auto auto auto auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0 12px;
+  padding: 5px 10px;
+  border-bottom: 1px solid color-mix(in oklch, var(--line) 55%, transparent);
+  cursor: pointer;
+}
+.log-row:last-child { border-bottom: 0; }
+.log-row:hover { background: var(--raised); }
+.log-row.selected { background: color-mix(in oklch, var(--accent) 18%, var(--surface)); }
+.sig {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.sig-exploit, .sig-tools, .sig-413 { color: var(--bad); border-color: color-mix(in oklch, var(--bad) 55%, transparent); }
+.sig-mcp, .sig-canary { color: var(--warn); border-color: color-mix(in oklch, var(--warn) 55%, transparent); }
+.sig-prompt, .sig-chat { color: var(--accent); border-color: color-mix(in oklch, var(--accent) 55%, transparent); }
+.sig-comfyui, .sig-ai-probe, .sig-payload { color: var(--connection); border-color: color-mix(in oklch, var(--connection) 55%, transparent); }
+.log-port { color: var(--muted); }
+.log-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-snippet { color: var(--muted); margin-left: 8px; }
+
 .split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0 24px; }
 .scroll { max-height: 320px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .scroll.tall { max-height: 70vh; }
@@ -197,6 +240,8 @@ tbody tr.selected { background: color-mix(in oklch, var(--accent) 18%, var(--sur
 @media (max-width: 900px) {
   .overview, .split { grid-template-columns: minmax(0, 1fr); }
   .totals { gap: 24px; }
+  .log-row { grid-template-columns: auto auto auto minmax(0, 1fr) auto; }
+  .log-main { grid-column: 1 / -2; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .detail { animation: slide 180ms cubic-bezier(0.16, 1, 0.3, 1); }
