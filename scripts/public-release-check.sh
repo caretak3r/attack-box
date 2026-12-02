@@ -116,9 +116,12 @@ paths=(
   cmd/attackbox-public/check.go cmd/attackbox-public/check_test.go cmd/attackbox-public/collector_test.go
   internal/observability/tracing.go internal/observability/tracing_test.go
   internal/publicedge/gateway.go internal/publicedge/gateway_test.go internal/publicedge/capture.go internal/publicedge/capture_test.go
+  internal/publicedge/engagement.go internal/publicedge/engagement_test.go internal/publicedge/loot.go internal/publicedge/loot_test.go
   internal/publicedge/answer.go internal/publicedge/answer_test.go internal/publicedge/ollama.go internal/publicedge/personas.go internal/publicedge/mcp.go
   internal/publicedge/intent.go internal/publicedge/intent_test.go internal/publicedge/ack.go internal/publicedge/ack_test.go
-  internal/publicedge/routes_test.go internal/publicedge/openwebui_favicon.png
+  internal/publicedge/fidelity.go internal/publicedge/fidelity_test.go internal/publicedge/litellm_chain.go internal/publicedge/litellm_chain_test.go
+  internal/publicedge/openwebui_tools.go internal/publicedge/openwebui_tools_test.go internal/publicedge/comfyui.go internal/publicedge/comfyui_test.go
+  internal/publicedge/comfy_object_info.json.gz internal/publicedge/routes_test.go internal/publicedge/openwebui_favicon.png
   scripts/public-firewall-ledger.sh scripts/test-public-firewall-ledger.sh
   deploy/public-compose.sh deploy/public-otel/config.yaml deploy/public-otel/prepare-socket.sh deploy/public-otel/collector_integration_test.go
   deploy/otel/version.env deploy/systemd/attackbox-public-otel.service deploy/systemd/attackbox-public.service

@@ -127,7 +127,7 @@ fi
 echo
 info "Format checks"
 check "gofmt" bash -c '
-	out=$(gofmt -l .)
+	out=$(git ls-files -z "*.go" | xargs -0 gofmt -l)
 	if [[ -n "$out" ]]; then
 		echo "Files need formatting:" >&2
 		echo "$out" >&2
