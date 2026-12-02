@@ -8,7 +8,7 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/public-fw-test.XXXXXXXX")
 trap 'rm -rf -- "$root"' EXIT
 trap 'exit 1' HUP INT TERM
 fail() { printf 'FAIL: %s (%s)\n' "$*" "$case_dir" >&2; exit 1; }
-reject() { if "$@"; then fail "unexpected success: $*"; fi; }
+expect_failure() { if "$@"; then fail "unexpected success: $*"; fi; }
 
 # Addresses below are JSON strings only. Neither callback has a network fallback.
 bind=9.9.9.9
@@ -141,7 +141,7 @@ jq -e --argjson ssh "$ssh" 'length==2 and .[0]==$ssh and .[1].id==93' "$inventor
 jq -e --arg c "$commit" --arg s "$sha" --arg ip "$bind" '
   .version==3 and .phase=="open" and .commit==$c and .bundle_sha==$s and .ip==$ip and
   .ssh_id==81 and .management=="192.0.2.10/32" and .ports==[443] and .rules=={"443":93}' "$journal" >/dev/null || fail 'incomplete audit identity'
-reject open_case
+expect_failure open_case
 rollback_case && rollback_case || fail 'idempotent closure'
 closed
 
@@ -157,14 +157,14 @@ closed
 
 # The third POST creates its rule but loses the reply: all three rules must go.
 new_case thirdportfail; fault=thirdportfail
-reject open_case '80,443,1234,8000'
+expect_failure open_case '80,443,1234,8000'
 [[ $(wc -l <"$posts") -eq 3 && $(wc -l <"$deletes") -eq 3 ]] || fail 'partial cutover not fully rolled back'
 grep -q 'verified rollback to the recorded SSH /32' "$case_dir/err" || fail 'partial cutover rollback not reported'
 closed
 
 new_case lostpostrollback
 fault=lostoffline
-reject open_case '80,443'
+expect_failure open_case '80,443'
 jq -e '.phase=="intent" and .rules=={}' "$journal" >/dev/null || fail 'lost POST leaves intent'
 [[ ! -s $deletes ]] || fail 'attempted DELETE with provider unavailable'
 fault=normal
@@ -173,7 +173,7 @@ closed
 
 new_case lostpostmulti
 fault=lost
-reject open_case '443,8080'
+expect_failure open_case '443,8080'
 [[ $(wc -l < "$posts") -eq 1 ]] || fail 'POST not retried'
 fault=normal
 rollback_case || fail 'recovery via inventory'
@@ -182,21 +182,21 @@ closed
 
 new_case foreignrule
 change_rules '.+[{id:99,ip_type:"v4",type:"v4",direction:"in",loadbalancer_id:"",action:"accept",protocol:"tcp",port:"8888",subnet:"0.0.0.0",subnet_size:0,source:"0.0.0.0/0",notes:"elsewhere"}]'
-reject open_case '443'
+expect_failure open_case '443'
 no_write
 
 new_case planreject
 for ports in '8001' '443,443' '0443' '' '22'; do
-  reject open_case "$ports"
+  expect_failure open_case "$ports"
 done
 no_write
 
 new_case args
-for profile in '80,443,1234,3000,4000,4891,5000,6333,6334,8000,8080,8188,8500,8501,8888,11434,19530'; do reject open_case "$profile"; done
+for profile in '80,443,1234,3000,4000,4891,5000,6333,6334,8000,8080,8188,8500,8501,8888,11434,19530'; do expect_failure open_case "$profile"; done
 
 for scenario in wrongip wrongfw shared unseenattachment countdrift missingmeta truncated nextpage prevpage dupkey multijson prepostdrift; do
   new_case "$scenario"; fault=$scenario
-  reject open_case; no_write
+  expect_failure open_case; no_write
 done
 for drift in \
   '[]' '.+[.[0]]' '.[0].source="alias"' '.[0].id="81"' '.[0].id=0' '.[0].subnet_size=24' \
@@ -204,31 +204,31 @@ for drift in \
   '.[0].direction="out"' '.[0].type="v6"' '.[0].loadbalancer_id="other"' \
   '.+[ (.[0] | .id=94 | .port="8080" | .subnet="0.0.0.0" | .subnet_size=0 | .notes="elsewhere") ]'; do
   new_case "drift-$((++sequence))"
-  change_rules "$drift"; reject open_case; no_write
+  change_rules "$drift"; expect_failure open_case; no_write
 done
 
 # Failed/ambiguous POSTs must not be retried. Only the unique full rule can be removed.
 for scenario in lost invalidid; do
   new_case "$scenario"; fault=$scenario
-  reject open_case; closed
+  expect_failure open_case; closed
   jq -se 'length==1' "$posts" >/dev/null || fail 'POST retried'
 done
 new_case uncertain; fault=noresponse
-reject open_case; reject rollback_case
+expect_failure open_case; expect_failure rollback_case
 [[ ! -s $deletes ]] || fail 'unseen POST treated as absent'
 
 for scenario in wrongid wrongssh postmove; do
   new_case "$scenario"; fault=$scenario
-  reject open_case; reject rollback_case
+  expect_failure open_case; expect_failure rollback_case
   [[ ! -s $deletes ]] || fail 'deleted despite identity conflict'
 done
 new_case ack; fault=offlineafterpost
-reject open_case
+expect_failure open_case
 jq -e '.phase=="ack" and .rules=={"443":93}' "$journal" >/dev/null || fail 'lost acknowledged ID'
 [[ ! -s $deletes ]] || fail 'deleted without readback'
 fault=normal; rollback_case || fail 'recovery after read outage'; closed
 new_case lostoffline; fault=lostoffline
-reject open_case
+expect_failure open_case
 jq -e '.phase=="intent" and .rules=={}' "$journal" >/dev/null || fail 'missing ambiguous intent'
 [[ ! -s $deletes ]] || fail 'attempted DELETE with provider unavailable'
 fault=normal; rollback_case || fail 'recovery by unique operation note'; closed
@@ -237,10 +237,10 @@ new_case tampered
 open_case || fail 'setup for ledger checks'
 cp -- "$journal" "$case_dir/original"
 jq '.version=2' "$case_dir/original" >"$journal"
-reject rollback_case
+expect_failure rollback_case
 cp -- "$case_dir/original" "$journal"
 mkdir -- "$case_dir/.public-firewall-lock"
-reject rollback_case
+expect_failure rollback_case
 rmdir -- "$case_dir/.public-firewall-lock"
 [[ ! -s $deletes ]] || fail 'invalid version or stale lock authorized deletion'
 
@@ -249,12 +249,12 @@ for drift in '.[1].id=94' '.[1].port="80"' '.[1].notes="other"' '.[1].protocol="
   '.+[(.[1] | .id=94)]' '.[1].port="8080"'; do
   new_case "rollback-$((++sequence))"
   open_case || fail 'rollback setup'
-  change_rules "$drift"; reject rollback_case
+  change_rules "$drift"; expect_failure rollback_case
   [[ ! -s $deletes ]] || fail 'deleted despite policy or ownership drift'
 done
 for scenario in residual faileddelete failafterdelete deletemove; do
   new_case "$scenario"; open_case || fail 'post-delete setup'
-  fault=$scenario; reject rollback_case
+  fault=$scenario; expect_failure rollback_case
   jq -e '.phase=="deleting"' "$journal" >/dev/null || fail 'false confirmation of closure'
 done
 new_case lostdelete; open_case || fail 'lost DELETE setup'
