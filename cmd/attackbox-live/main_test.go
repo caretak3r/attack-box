@@ -49,7 +49,7 @@ func TestParseCaptureEngagementEvidence(t *testing.T) {
 	}
 }
 
-func TestEngagementTimelineAggregationFiltersAndPrivacy(t *testing.T) {
+func TestEngagementRefsFiltersThreadAndPrivacy(t *testing.T) {
 	issueID := "00000000-0000-4000-8000-000000000001"
 	presentID := "00000000-0000-4000-8000-000000000002"
 	engagementID := "00000000-0000-4000-8000-000000000010"
@@ -65,61 +65,65 @@ func TestEngagementTimelineAggregationFiltersAndPrivacy(t *testing.T) {
 		t.Fatal("presentation parse failed")
 	}
 	st := newStore(100)
-	st.add(presented) // Insert out of order to exercise event sorting.
+	st.add(presented) // Insert out of order to exercise thread sorting.
 	st.add(issued)
+	st.add(event{Time: time.Date(2026, 12, 2, 10, 1, 30, 0, time.UTC), Kind: "request", Source: "capture", IP: "127.0.0.1", Origin: "test", Route: "/plain"})
 	now := time.Date(2026, 12, 2, 10, 2, 0, 0, time.UTC)
 
 	v := st.state(now, time.Hour, "all", "", "", "", 0, []int{443, 4000}, &sourceStatus{})
-	if len(v.Engagements) != 1 {
-		t.Fatalf("engagements = %+v, want one", v.Engagements)
+	refs := map[string]*engagementRef{}
+	for _, e := range v.Feed {
+		if e.Engagement != nil {
+			refs[e.RequestID] = e.Engagement
+		}
 	}
-	timeline := v.Engagements[0]
-	if timeline.EngagementID != engagementID || timeline.EventCount != 2 || !timeline.StateLimited ||
-		timeline.FirstSeen != "2026-12-02T10:00:00Z" || timeline.LastSeen != "2026-12-02T10:01:00Z" {
-		t.Fatalf("timeline summary = %+v", timeline)
+	if len(v.Feed) != 3 || len(refs) != 2 {
+		t.Fatalf("feed = %d events, %d with engagement", len(v.Feed), len(refs))
 	}
-	if len(timeline.Events) != 2 || timeline.Events[0].RequestID != issueID || timeline.Events[1].RequestID != presentID {
-		t.Fatalf("timeline events = %+v", timeline.Events)
+	issue, present := refs[issueID], refs[presentID]
+	if issue == nil || issue.ID != engagementID || issue.Event != "loot_issued" || issue.ResponseWrite != "complete_local_write" ||
+		issue.ResponseSHA256 != digest || issue.Route != "/v1/models" || issue.Port != 443 || issue.StateLimited {
+		t.Errorf("issuance ref = %+v", issue)
 	}
-	issue := timeline.Events[0]
-	if issue.ResponseWrite != "complete_local_write" || issue.ResponseSHA256 != digest || issue.Route != "/v1/models" || issue.Port != 443 {
-		t.Errorf("issuance event = %+v", issue)
-	}
-	presentation := timeline.Events[1]
-	if presentation.IssuedRequestID != issueID || presentation.Prerequisite != "partial_local_write" ||
-		presentation.PeerChange == nil || !*presentation.PeerChange || presentation.ResponseWrite != "unknown" {
-		t.Errorf("presentation event = %+v", presentation)
+	if present == nil || present.IssuedRequestID != issueID || present.Prerequisite != "partial_local_write" ||
+		present.PeerChange == nil || !*present.PeerChange || present.ResponseWrite != "unknown" || !present.StateLimited {
+		t.Errorf("presentation ref = %+v", present)
 	}
 
 	for _, test := range []struct {
-		name                        string
-		who, ip, endpoint, q        string
-		port                        int
-		window                      time.Duration
-		wantEngagements, wantEvents int
+		name                 string
+		who, ip, endpoint, q string
+		port                 int
+		engaged              bool
+		want                 int
 	}{
-		{name: "default internet", who: "internet", window: time.Hour},
-		{name: "test", who: "own", window: time.Hour, wantEngagements: 1, wantEvents: 2},
-		{name: "both", who: "all", window: time.Hour, wantEngagements: 1, wantEvents: 2},
-		{name: "source", who: "all", ip: "127.0.0.1", window: time.Hour, wantEngagements: 1, wantEvents: 2},
-		{name: "other source", who: "all", ip: "192.0.2.1", window: time.Hour},
-		{name: "endpoint", who: "all", endpoint: "/v1/models", window: time.Hour, wantEngagements: 1, wantEvents: 1},
-		{name: "port", who: "all", port: 443, window: time.Hour, wantEngagements: 1, wantEvents: 1},
-		{name: "text", who: "all", q: "raw-body-value", window: time.Hour, wantEngagements: 1, wantEvents: 1},
-		{name: "window", who: "all", window: 10 * time.Second},
+		{name: "all requests", who: "all", want: 3},
+		{name: "engaged only", who: "all", engaged: true, want: 2},
+		{name: "engaged and port", who: "all", engaged: true, port: 443, want: 1},
+		{name: "engaged and text", who: "all", engaged: true, q: "raw-body-value", want: 1},
+		{name: "engaged internet", who: "internet", engaged: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := st.state(now, test.window, test.who, test.ip, test.endpoint, test.q, test.port, []int{443, 4000}, &sourceStatus{})
-			if len(got.Engagements) != test.wantEngagements {
-				t.Fatalf("engagements = %d, want %d", len(got.Engagements), test.wantEngagements)
-			}
-			if test.wantEngagements == 1 && got.Engagements[0].EventCount != test.wantEvents {
-				t.Errorf("event count = %d, want %d", got.Engagements[0].EventCount, test.wantEvents)
+			got := st.stateWith(now, time.Hour, test.who, test.ip, test.endpoint, test.q, test.port, []int{443, 4000}, &sourceStatus{}, test.engaged)
+			if len(got.Feed) != test.want {
+				t.Fatalf("feed = %d, want %d", len(got.Feed), test.want)
 			}
 		})
 	}
 
-	data, err := json.Marshal(v.Engagements)
+	thread := st.thread(engagementID)
+	if thread == nil || thread.EventCount != 2 || !thread.StateLimited || thread.FirstSeen != "2026-12-02T10:00:00Z" || thread.LastSeen != "2026-12-02T10:01:00Z" ||
+		len(thread.Events) != 2 || thread.Events[0].RequestID != issueID || thread.Events[1].RequestID != presentID || thread.Events[0].Seq == 0 {
+		t.Fatalf("thread = %+v", thread)
+	}
+	if st.thread("00000000-0000-4000-8000-0000000000ff") != nil {
+		t.Error("unknown engagement returned a thread")
+	}
+
+	data, err := json.Marshal(struct {
+		Refs   map[string]*engagementRef
+		Thread *engagementTimeline
+	}{refs, thread})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,75 +132,56 @@ func TestEngagementTimelineAggregationFiltersAndPrivacy(t *testing.T) {
 			t.Errorf("engagement JSON contains forbidden value %q: %s", secret, data)
 		}
 	}
-	var output []map[string]any
-	if err := json.Unmarshal(data, &output); err != nil {
+	var fields map[string]any
+	ref, _ := json.Marshal(issue)
+	if err := json.Unmarshal(ref, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range output[0]["events"].([]any) {
-		fields := event.(map[string]any)
-		for _, forbidden := range []string{"peer", "body", "target", "loot", "headers", "user_agent"} {
-			if _, present := fields[forbidden]; present {
-				t.Errorf("engagement event contains %q: %s", forbidden, data)
-			}
+	for _, forbidden := range []string{"peer", "body", "target", "loot", "headers", "user_agent"} {
+		if _, present := fields[forbidden]; present {
+			t.Errorf("engagement ref contains %q: %s", forbidden, ref)
 		}
 	}
-
-	legacy := newStore(10)
-	legacy.add(event{Time: now, Kind: "request", Source: "capture", IP: "192.0.2.2", Origin: "internet"})
-	legacyState := legacy.state(now, time.Hour, "all", "", "", "", 0, nil, &sourceStatus{})
-	if legacyState.Engagements == nil || len(legacyState.Engagements) != 0 {
-		t.Errorf("legacy engagements = %#v, want empty array", legacyState.Engagements)
+	if legacy := engagementRefOf(event{Kind: "request", Source: "capture"}); legacy != nil {
+		t.Errorf("legacy request ref = %+v", legacy)
 	}
 }
 
-func TestEngagementTimelineOrderingAndBounds(t *testing.T) {
+func TestEngagementThreadOrderingAndBounds(t *testing.T) {
 	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	var events []event
-	for i := range maxEngagements + 5 {
-		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+100)
-		events = append(events, event{
-			Time: base.Add(time.Duration(i) * time.Second), Kind: "request", Source: "capture", RequestID: id,
-			Engagements: []engagementObservation{{ID: id, Event: "loot_issued"}},
-		})
-	}
-	timelines := buildEngagements(events)
-	if len(timelines) != maxEngagements {
-		t.Fatalf("engagement count = %d, want %d", len(timelines), maxEngagements)
-	}
-	if timelines[0].EngagementID != "00000000-0000-4000-8000-000000000154" ||
-		timelines[len(timelines)-1].EngagementID != "00000000-0000-4000-8000-000000000105" {
-		t.Errorf("last-seen ordering or bound is wrong: first %q last %q", timelines[0].EngagementID, timelines[len(timelines)-1].EngagementID)
-	}
-
-	tied := []event{
-		{Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: "00000000-0000-4000-8000-000000000002", Event: "loot_issued"}}},
-		{Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: "00000000-0000-4000-8000-000000000001", Event: "loot_issued"}}},
-	}
-	timelines = buildEngagements(tied)
-	if timelines[0].EngagementID != "00000000-0000-4000-8000-000000000001" {
-		t.Errorf("engagement ID tie-break = %q", timelines[0].EngagementID)
-	}
-
 	engagementID := "00000000-0000-4000-8000-000000000010"
-	events = nil
+	other := "00000000-0000-4000-8000-000000000011"
+	var events []event
 	for i := maxEngagementEvents + 3; i >= 1; i-- {
 		requestID := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
 		events = append(events, event{
-			Time: base.Add(time.Duration(i) * time.Second), Kind: "request", Source: "capture", RequestID: requestID,
+			Seq: uint64(i), Time: base.Add(time.Duration(i) * time.Second), Kind: "request", Source: "capture", RequestID: requestID,
 			Engagements: []engagementObservation{{ID: engagementID, Event: "loot_issued", IssuedRequestID: requestID}},
 		})
 	}
-	timeline := buildEngagements(events)[0]
-	if timeline.EventCount != maxEngagementEvents+3 || len(timeline.Events) != maxEngagementEvents {
-		t.Fatalf("event bounds = count %d, retained %d", timeline.EventCount, len(timeline.Events))
+	events = append(events, event{Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: other, Event: "loot_issued"}}})
+	thread := buildThread(events, engagementID)
+	if thread.EventCount != maxEngagementEvents+3 || len(thread.Events) != maxEngagementEvents {
+		t.Fatalf("event bounds = count %d, retained %d", thread.EventCount, len(thread.Events))
 	}
-	if timeline.Events[0].RequestID != "00000000-0000-4000-8000-000000000004" ||
-		timeline.Events[len(timeline.Events)-1].RequestID != "00000000-0000-4000-8000-000000000035" {
-		t.Errorf("retained events = first %q last %q", timeline.Events[0].RequestID, timeline.Events[len(timeline.Events)-1].RequestID)
+	if thread.Events[0].RequestID != "00000000-0000-4000-8000-000000000004" ||
+		thread.Events[len(thread.Events)-1].RequestID != "00000000-0000-4000-8000-000000000035" {
+		t.Errorf("retained events = first %q last %q", thread.Events[0].RequestID, thread.Events[len(thread.Events)-1].RequestID)
 	}
-	if timeline.FirstSeen != base.Add(time.Second).Format(time.RFC3339Nano) ||
-		timeline.LastSeen != base.Add(35*time.Second).Format(time.RFC3339Nano) {
-		t.Errorf("timeline range = %s to %s", timeline.FirstSeen, timeline.LastSeen)
+	if thread.FirstSeen != base.Add(time.Second).Format(time.RFC3339Nano) ||
+		thread.LastSeen != base.Add(35*time.Second).Format(time.RFC3339Nano) {
+		t.Errorf("thread range = %s to %s", thread.FirstSeen, thread.LastSeen)
+	}
+
+	tied := []event{
+		{Seq: 9, Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: engagementID, Event: "credential_presented"}}},
+		{Seq: 2, Time: base, Kind: "request", Source: "capture", Engagements: []engagementObservation{{ID: engagementID, Event: "loot_issued"}}},
+	}
+	if got := buildThread(tied, engagementID); got.Events[0].Seq != 2 {
+		t.Errorf("equal-time order = %+v", got.Events)
+	}
+	if got := buildThread([]event{{Time: base, Kind: "request", Source: "bait", Engagements: tied[0].Engagements}}, engagementID); got != nil {
+		t.Errorf("non-capture event built a thread: %+v", got)
 	}
 }
 
@@ -1288,7 +1273,7 @@ func TestAPIStateJSONFieldNames(t *testing.T) {
 	requireFields("state", state,
 		"now", "since", "internet_events", "test_events", "internet_sources", "test_sources",
 		"sources", "endpoints", "ports", "timeline", "flow", "feed", "notable_feed", "ai_activity",
-		"litellm_chains", "chains", "engagements", "host_security", "test_env", "sources_status",
+		"litellm_chains", "chains", "host_security", "test_env", "sources_status",
 	)
 	if state["internet_events"] != float64(8) || state["test_events"] != float64(1) {
 		t.Errorf("totals = internet %v, test %v; want 8, 1", state["internet_events"], state["test_events"])

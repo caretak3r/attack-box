@@ -369,10 +369,18 @@ function renderPorts(v) {
 }
 
 function renderFeed(v) {
-  const key = `${view.window}|${view.who}|${view.q}|${view.ip}|${view.endpoint}|${view.port}|${v.feed ? v.feed.length : 0}|${v.feed && v.feed[0] ? v.feed[0].seq : 0}`;
+  feedSearch.last = v;
+  const key = `${view.window}|${view.who}|${view.q}|${view.ip}|${view.endpoint}|${view.port}|${feedSearch.q}|${v.feed ? v.feed.length : 0}|${v.feed && v.feed[0] ? v.feed[0].seq : 0}|${view.selected}`;
   if (key === view.feedKey) return;
   view.feedKey = key;
-  const rows = (v.feed || []).map((e) => {
+  if ($('fq').value !== feedSearch.q) $('fq').value = feedSearch.q;
+  const tokens = parseFeedQuery(feedSearch.q);
+  const all = v.feed || [];
+  const found = all.filter((e) => feedMatches(e, tokens));
+  drawFeedFacets(all, tokens);
+  $('fq-count').textContent = `${count(found.length)} of ${count(all.length)} events shown`;
+  $('fq-clear').hidden = !feedSearch.q.trim();
+  const rows = found.map((e) => {
     const what = el('span');
     if (e.kind === 'connection') {
       what.append(el('span', 'pre', `no HTTP: ${e.outcome}`), e.sni ? ` (${e.sni})` : '');
@@ -391,6 +399,7 @@ function renderFeed(v) {
         what.append(line2);
       }
     }
+    if (e.engagement) what.prepend(el('mark', 'badge', e.engagement.event === 'loot_issued' ? 'LOOT' : 'CRED'), ' ');
     const open = el('button', 'link');
     const time = clock(e.time);
     open.append(e.has_prompt ? el('mark', '', `${time} · Prompt in body`) : time);
@@ -405,13 +414,53 @@ function renderFeed(v) {
     return tr;
   });
   table('feed', [['Time'], ['Source IP'], ['Request'], ['Status', 'num'], ['Route'], ['User-agent'], ['Body', 'num']],
-    rows.length ? rows : [emptyRow('No events match.', 7)]);
+    rows.length ? rows : [emptyRow(feedSearch.q.trim() ? 'No events match. Remove a filter or clear the search.' : 'No events match.', 7)]);
 }
 
 function closeDetail() {
   $('detail').hidden = true;
   document.body.classList.remove('detail-open');
   if (view.opener) view.opener.focus();
+}
+
+function engagementPanel(e) {
+  const g = e.engagement;
+  const parts = [el('h3', '', 'Engagement')];
+  const dl = el('dl');
+  const fact = (name, value) => { if (value !== '' && value != null) dl.append(el('dt', '', name), typeof value === 'string' ? el('dd', '', value) : value); };
+  const id = el('dd');
+  const idBtn = el('button', 'link', g.id);
+  idBtn.type = 'button';
+  idBtn.title = 'Show only this engagement';
+  idBtn.addEventListener('click', () => setFeedQuery(`engagement:${g.id}`));
+  id.append(idBtn);
+  fact('Engagement ID', id);
+  fact('Event', g.event);
+  fact('Local write', g.response_write);
+  fact('Response SHA-256', g.response_sha256);
+  fact('Request ID', g.request_id);
+  fact('Issuance request ID', g.issued_request_id);
+  fact('Prerequisite', g.prerequisite);
+  fact('Peer change', typeof g.peer_change === 'boolean' ? (g.peer_change ? 'yes' : 'no') : '');
+  fact('State limited', g.state_limited ? 'yes' : 'no');
+  parts.push(dl);
+  const thread = e.thread;
+  if (thread && thread.events.length) {
+    parts.push(el('h3', '', `Thread, ${plural(thread.event_count, 'event')}${thread.event_count > thread.events.length ? ` (newest ${thread.events.length})` : ''}`));
+    const list = el('ol', 'thread');
+    for (const t of thread.events) {
+      const li = el('li');
+      const btn = el('button', 'link', `${clock(t.time)} · ${t.event} · :${t.port || '?'} ${t.route || ''}`);
+      btn.type = 'button';
+      if (t.seq === e.seq) btn.setAttribute('aria-current', 'true');
+      btn.addEventListener('click', () => openDetail(t.seq, btn));
+      li.append(btn);
+      list.append(li);
+    }
+    parts.push(list);
+  }
+  parts.push(el('p', 'note', 'A complete local write means the gateway writer accepted every offered byte. It does not prove client receipt, reading, or SDK execution. Missing evidence is not abandonment.'));
+  return parts;
 }
 
 async function openDetail(seq, opener) {
@@ -465,6 +514,7 @@ async function openDetail(seq, opener) {
   fact('Block type', e.block_type);
   fact('Data source', e.source);
   const parts = [head, facts];
+  if (e.engagement) parts.push(...engagementPanel(e));
   if (e.has_prompt) parts.push(el('h3', '', 'User prompt preview'), el('pre', '', e.preview));
 
   const pairs = (heading, list) => {
@@ -555,61 +605,57 @@ function renderChains(v) {
     rows.length ? rows : [emptyRow('No exploit chains in this selection.', 4)]);
 }
 
-const ENG_FIELDS = {
-  engagement: { get: (r) => r.engagement_id, exact: false },
-  event: { get: (r) => r.event, exact: true },
-  write: { get: (r) => r.response_write, exact: true },
-  prerequisite: { get: (r) => r.prerequisite, exact: true },
-  port: { get: (r) => (r.port ? String(r.port) : undefined), exact: true },
-  route: { get: (r) => r.route, exact: false },
-  request: { get: (r) => r.request_id, exact: false },
-  issued: { get: (r) => r.issued_request_id, exact: false },
-  sha: { get: (r) => r.response_sha256, exact: false },
-  peer_change: { get: (r) => (typeof r.peer_change === 'boolean' ? String(r.peer_change) : undefined), exact: true },
-  limited: { get: (r) => String(r.state_limited), exact: true }
+// Feed search: field:value filters over the requests and connections in the table.
+const FEED_FIELDS = {
+  status: { get: (e) => (e.status ? String(e.status) : undefined), exact: true },
+  method: { get: (e) => e.method || undefined, exact: true },
+  port: { get: (e) => (e.port ? String(e.port) : undefined), exact: true },
+  kind: { get: (e) => e.kind, exact: true },
+  route: { get: (e) => e.route || undefined, exact: false },
+  probe: { get: (e) => e.probe || undefined, exact: false },
+  ip: { get: (e) => e.ip || undefined, exact: false },
+  engagement: { get: (e) => e.engagement?.id, exact: false },
+  'engagement.event': { get: (e) => e.engagement?.event, exact: true },
+  'engagement.write': { get: (e) => e.engagement?.response_write, exact: true },
+  'engagement.prerequisite': { get: (e) => e.engagement?.prerequisite, exact: true },
+  'engagement.peer_change': { get: (e) => (typeof e.engagement?.peer_change === 'boolean' ? String(e.engagement.peer_change) : undefined), exact: true },
+  'engagement.limited': { get: (e) => (e.engagement ? String(e.engagement.state_limited) : undefined), exact: true }
 };
-const ENG_FACETS = [['event', 'Event'], ['write', 'Local write'], ['prerequisite', 'Prerequisite'], ['port', 'Port'], ['route', 'Route'], ['peer_change', 'Peer change'], ['limited', 'State limited']];
-const ENG_RANGES = ['1h', '6h', '24h'];
-const ENG_PAGE = 100;
-const ENG_BUCKETS = 40;
-const ENG_UNIT_MS = { h: 3600000, d: 86400000 };
-const eng = { q: new URLSearchParams(location.search).get('eq') || '', asc: false, shown: ENG_PAGE, data: [] };
+const FEED_FACETS = [['status', 'Status'], ['method', 'Method'], ['port', 'Port'], ['engagement.event', 'Engagement event'], ['engagement.write', 'Local write'], ['engagement.prerequisite', 'Prerequisite'], ['engagement.peer_change', 'Peer change'], ['engagement.limited', 'State limited']];
+const FEED_TEXT = (e) => [e.ip, e.target, e.route, e.user_agent, e.preview, e.outcome, e.sni].filter(Boolean).join(' ').toLowerCase();
+const feedSearch = { q: new URLSearchParams(location.search).get('fq') || '', last: null };
 
-function parseEngagementQuery(query) {
+function parseFeedQuery(query) {
   const tokens = [];
-  for (const raw of query.trim().toLowerCase().split(/\s+/)) {
-    if (!raw) continue;
+  for (const raw of query.trim().toLowerCase().match(/-?(?:[^\s":]+:)?(?:"[^"]*"|[^\s"]+)/g) || []) {
     const neg = raw.startsWith('-') && raw.length > 1;
     const body = neg ? raw.slice(1) : raw;
-    const last = !neg && /^last:(\d{1,4})([hd])$/.exec(body);
-    if (last) { tokens.push({ kind: 'last', ms: Number(last[1]) * ENG_UNIT_MS[last[2]] }); continue; }
     const sep = body.indexOf(':');
     const field = sep > 0 ? body.slice(0, sep) : '';
-    if (field && Object.hasOwn(ENG_FIELDS, field) && sep < body.length - 1) tokens.push({ kind: 'field', neg, field, value: body.slice(sep + 1) });
-    else tokens.push({ kind: 'text', neg, value: body });
+    const unquote = (v) => v.replace(/^"|"$/g, '');
+    if (field && Object.hasOwn(FEED_FIELDS, field) && sep < body.length - 1) tokens.push({ neg, field, value: unquote(body.slice(sep + 1)) });
+    else tokens.push({ neg, value: unquote(body) });
   }
   return tokens;
 }
 
-function engagementFieldHit(r, t) {
-  const spec = ENG_FIELDS[t.field];
-  const have = spec.get(r);
+function feedFieldHit(e, t) {
+  const spec = FEED_FIELDS[t.field];
+  const have = spec.get(e);
   if (have === undefined) return false;
   return spec.exact ? have.toLowerCase() === t.value : have.toLowerCase().includes(t.value);
 }
 
 // skipField ignores positive filters on one field so facet counts show the alternatives to the current choice.
-function engagementMatches(r, tokens, newest, skipField) {
+function feedMatches(e, tokens, skipField) {
   const any = new Map();
   let haystack = null;
   for (const t of tokens) {
-    if (t.kind === 'last') {
-      if (r.ts < newest - t.ms) return false;
-    } else if (t.kind === 'field') {
-      const hit = engagementFieldHit(r, t);
+    if (t.field) {
+      const hit = feedFieldHit(e, t);
       if (t.neg) { if (hit) return false; } else if (t.field !== skipField) any.set(t.field, (any.get(t.field) || false) || hit);
     } else {
-      haystack ??= Object.values(ENG_FIELDS).map((f) => f.get(r)).filter(Boolean).join(' ').toLowerCase();
+      haystack ??= FEED_TEXT(e);
       if (haystack.includes(t.value) === t.neg) return false;
     }
   }
@@ -617,132 +663,60 @@ function engagementMatches(r, tokens, newest, skipField) {
   return true;
 }
 
-function engagementHas(token) { return eng.q.toLowerCase().split(/\s+/).includes(token.toLowerCase()); }
+// A positive engagement filter asks the server for engagement requests only, so old ones are not pushed out of the newest-300 feed.
+const feedEngaged = () => parseFeedQuery(feedSearch.q).some((t) => t.field && t.field.startsWith('engagement') && !t.neg);
+const feedHas = (token) => feedSearch.q.toLowerCase().split(/\s+/).includes(token.toLowerCase());
 
-function setEngagementQuery(next) {
-  eng.q = next;
-  eng.shown = ENG_PAGE;
+function setFeedQuery(next) {
+  const engagedBefore = feedEngaged();
+  feedSearch.q = next;
   const url = new URL(location.href);
-  if (next.trim()) url.searchParams.set('eq', next); else url.searchParams.delete('eq');
+  if (next.trim()) url.searchParams.set('fq', next); else url.searchParams.delete('fq');
   if (url.href !== location.href) history.replaceState(null, '', url);
-  drawEngagements();
+  view.feedKey = '';
+  if (feedEngaged() !== engagedBefore) tick(true);
+  else if (feedSearch.last) renderFeed(feedSearch.last);
 }
 
-function toggleEngagementToken(token) {
+function toggleFeedToken(token) {
   const lower = token.toLowerCase();
-  setEngagementQuery(engagementHas(token)
-    ? eng.q.split(/\s+/).filter((x) => x && x.toLowerCase() !== lower).join(' ')
-    : `${eng.q.trim()} ${token}`.trim());
+  setFeedQuery(feedHas(token)
+    ? feedSearch.q.split(/\s+/).filter((x) => x && x.toLowerCase() !== lower).join(' ')
+    : `${feedSearch.q.trim()} ${token}`.trim());
 }
 
-function engagementFacetButton(token, text, count) {
+function feedFacetButton(token, text, n) {
   const btn = el('button', '', text);
   btn.type = 'button';
-  btn.setAttribute('aria-pressed', String(engagementHas(token)));
-  if (count !== undefined) btn.append(el('span', 'eq-count', ` ${count.toLocaleString('en-US')}`));
-  btn.addEventListener('click', () => toggleEngagementToken(token));
+  btn.setAttribute('aria-pressed', String(feedHas(token)));
+  btn.append(el('span', 'eq-count', ` ${count(n)}`));
+  btn.addEventListener('click', () => toggleFeedToken(token));
   return btn;
 }
 
-function drawEngagements() {
-  const rows = eng.data.flatMap((e) => e.events.map((ev) => ({ ...ev, engagement_id: e.engagement_id, state_limited: e.state_limited === true, ts: Date.parse(ev.time) })));
-  const newest = rows.reduce((m, r) => Math.max(m, r.ts), 0);
-  const tokens = parseEngagementQuery(eng.q);
-  const dir = eng.asc ? 1 : -1;
-  const found = rows.filter((r) => engagementMatches(r, tokens, newest)).sort((a, b) => dir * (a.ts - b.ts || a.time.localeCompare(b.time)));
-
-  if ($('eq').value !== eng.q) $('eq').value = eng.q;
-  const facetRows = [];
-  const time = el('div', 'facet-row');
-  time.append(el('span', 'facet-label', 'Time'));
-  for (const r of ENG_RANGES) time.append(engagementFacetButton(`last:${r}`, `last ${r}`));
-  facetRows.push(time);
-  for (const [field, label] of ENG_FACETS) {
+function drawFeedFacets(events, tokens) {
+  const rows = [];
+  for (const [field, label] of FEED_FACETS) {
     const counts = new Map();
-    for (const r of rows) {
-      if (!engagementMatches(r, tokens, newest, field)) continue;
-      const v = ENG_FIELDS[field].get(r);
+    for (const e of events) {
+      if (!feedMatches(e, tokens, field)) continue;
+      const v = FEED_FIELDS[field].get(e);
       if (v !== undefined) counts.set(v, (counts.get(v) || 0) + 1);
     }
     if (!counts.size) continue;
     const values = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const line = el('div', 'facet-row');
     line.append(el('span', 'facet-label', label));
-    for (const [value, n] of values.slice(0, 8)) line.append(engagementFacetButton(`${field}:${value}`, value, n));
+    for (const [value, n] of values.slice(0, 8)) line.append(feedFacetButton(`${field}:${value}`, value, n));
     if (values.length > 8) line.append(el('span', 'eq-count', `+${values.length - 8} more: search it`));
-    facetRows.push(line);
+    rows.push(line);
   }
-  $('eq-facets').replaceChildren(...(rows.length ? facetRows : []));
-  $('eq-facets').hidden = !rows.length;
-
-  const matched = new Set(found.map((r) => r.engagement_id)).size;
-  $('eq-count').textContent = `${count(found.length)} of ${count(rows.length)} events · ${plural(matched, 'engagement')}`;
-  $('eq-clear').hidden = !eng.q.trim();
-  $('eq-sort').textContent = eng.asc ? 'Oldest first' : 'Newest first';
-
-  const hist = $('eq-hist');
-  if (found.length) {
-    const lo = Math.min(...found.map((r) => r.ts)), hi = Math.max(...found.map((r) => r.ts));
-    const width = Math.max(1, (hi - lo) / ENG_BUCKETS);
-    const bins = new Array(ENG_BUCKETS).fill(0);
-    for (const r of found) bins[Math.min(ENG_BUCKETS - 1, Math.floor((r.ts - lo) / width))] += 1;
-    const max = Math.max(...bins);
-    hist.replaceChildren(...bins.map((n, i) => {
-      const bar = el('div', 'eq-bar');
-      bar.style.height = n ? `${Math.max(6, (n / max) * 100)}%` : '0';
-      bar.title = `${count(n)} events · ${new Date(lo + i * width).toISOString()}`;
-      return bar;
-    }));
-    hist.setAttribute('role', 'img');
-    hist.setAttribute('aria-label', `Events over time, ${count(found.length)} matching`);
-    hist.hidden = false;
-  } else hist.hidden = true;
-
-  if (!found.length) {
-    $('engagements').replaceChildren(el('p', 'empty', rows.length
-      ? 'No events match. Remove a filter or clear the search.'
-      : 'No engagement observations in this selection. Issue a credential and present it later to establish a timeline.'));
-  } else {
-    const body = found.slice(0, eng.shown).map((r) => {
-      const stamp = el('time', '', `${r.time.slice(0, 19).replace('T', ' ')}Z`);
-      stamp.dateTime = r.time;
-      stamp.title = r.time;
-      const id = el('button', 'link', r.engagement_id);
-      id.type = 'button';
-      id.title = 'Show only this engagement';
-      id.setAttribute('aria-pressed', String(engagementHas(`engagement:${r.engagement_id}`)));
-      id.addEventListener('click', () => toggleEngagementToken(`engagement:${r.engagement_id}`));
-      const peerChange = r.peer_change === true ? 'yes' : r.peer_change === false ? 'no' : '—';
-      return row([
-        [stamp], [id, 'wide'], [r.event || '—'], [r.route || '—', 'wide'], [r.port ? String(r.port) : '—'],
-        [r.response_write || '—'], [r.response_sha256 || '—', 'wide'], [r.request_id || '—', 'wide'],
-        [r.issued_request_id || '—', 'wide'], [r.prerequisite || '—', 'wide'], [peerChange], [r.state_limited ? 'state limited' : '—']
-      ]);
-    });
-    const eventTable = el('table');
-    table(eventTable,
-      ['Time (UTC)', ['Engagement', 'wide'], 'Event', ['Route', 'wide'], 'Port', 'Response write', ['Response SHA-256', 'wide'], ['Request ID', 'wide'], ['Issuance request ID', 'wide'], ['Prerequisite', 'wide'], 'Peer change', 'State'],
-      body);
-    const wrap = el('div', 'engagement-events');
-    wrap.append(eventTable);
-    $('engagements').replaceChildren(wrap);
-  }
-  const hidden = found.length - eng.shown;
-  $('eq-more').hidden = hidden <= 0;
-  if (hidden > 0) $('eq-more').textContent = `Show ${count(Math.min(ENG_PAGE, hidden))} more (${count(hidden)} hidden)`;
+  $('fq-facets').replaceChildren(...rows);
+  $('fq-facets').hidden = !rows.length;
 }
 
-function renderEngagements(v) {
-  const engagements = Array.isArray(v.engagements) ? v.engagements : [];
-  if (!changed('engagements', engagements)) return;
-  eng.data = engagements;
-  drawEngagements();
-}
-
-$('eq').addEventListener('input', (ev) => setEngagementQuery(ev.target.value));
-$('eq-clear').addEventListener('click', () => setEngagementQuery(''));
-$('eq-sort').addEventListener('click', () => { eng.asc = !eng.asc; drawEngagements(); });
-$('eq-more').addEventListener('click', () => { eng.shown += ENG_PAGE; drawEngagements(); });
+$('fq').addEventListener('input', (ev) => setFeedQuery(ev.target.value));
+$('fq-clear').addEventListener('click', () => setFeedQuery(''));
 
 function renderHostSecurity(v) {
   if (!changed('host-security', v.host_security)) return;
@@ -781,6 +755,7 @@ async function tick(force) {
   if (!force && view.paused) return;
   try {
     const params = new URLSearchParams({ window: view.window, who: view.who, q: view.q, ip: view.ip, endpoint: view.endpoint, port: view.port });
+    if (feedEngaged()) params.set('engaged', '1');
     const res = await fetch(`api/state?${params}`);
     if (!res.ok) return;
     const v = await res.json();
@@ -796,7 +771,6 @@ async function tick(force) {
     try { renderAIActivity(v); } catch (e) { console.error('renderAIActivity:', e); }
     try { renderLiteLLMChains(v); } catch (e) { console.error('renderLiteLLMChains:', e); }
     try { renderChains(v); } catch (e) { console.error('renderChains:', e); }
-    try { renderEngagements(v); } catch (e) { console.error('renderEngagements:', e); }
     try { renderHostSecurity(v); } catch (e) { console.error('renderHostSecurity:', e); }
     try { renderTestEnv(v); } catch (e) { console.error('renderTestEnv:', e); }
     try { renderFeed(v); } catch (e) { console.error('renderFeed:', e); }

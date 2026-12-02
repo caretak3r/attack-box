@@ -42,7 +42,6 @@ const (
 	maxLiteLLMChains    = 50
 	maxLiteLLMRequests  = 12
 	maxLiteLLMModels    = 10
-	maxEngagements      = 50
 	maxEngagementEvents = 32
 	flowOtherSources    = "__other_sources__"
 	flowOtherEndpoints  = "__other_endpoints__"
@@ -88,6 +87,7 @@ type event struct {
 	Preview           string                  `json:"preview"`
 	HasPrompt         bool                    `json:"has_prompt"`
 	Signal            string                  `json:"signal,omitempty"`
+	Engagement        *engagementRef          `json:"engagement,omitempty"`
 	RequestID         string                  `json:"-"`
 	ResponseWrite     string                  `json:"-"`
 	ResponseSHA256    string                  `json:"-"`
@@ -125,6 +125,7 @@ type engagementObservation struct {
 }
 
 type engagementEvent struct {
+	Seq             uint64 `json:"seq"`
 	Time            string `json:"time"`
 	RequestID       string `json:"request_id,omitempty"`
 	Event           string `json:"event"`
@@ -138,6 +139,13 @@ type engagementEvent struct {
 	at              time.Time
 }
 
+// engagementRef is the sanitized engagement evidence of one request: the first valid observation.
+type engagementRef struct {
+	ID           string `json:"id"`
+	StateLimited bool   `json:"state_limited"`
+	engagementEvent
+}
+
 type engagementTimeline struct {
 	EngagementID string            `json:"engagement_id"`
 	FirstSeen    string            `json:"first_seen"`
@@ -145,7 +153,6 @@ type engagementTimeline struct {
 	EventCount   int               `json:"event_count"`
 	StateLimited bool              `json:"state_limited"`
 	Events       []engagementEvent `json:"events"`
-	last         time.Time
 }
 
 func parseCapture(line []byte, port int) (event, bool) {
@@ -784,13 +791,17 @@ type viewState struct {
 	AIActivity      []map[string]any          `json:"ai_activity"`
 	LiteLLMChains   []liteLLMChain            `json:"litellm_chains"`
 	Chains          []map[string]any          `json:"chains"`
-	Engagements     []engagementTimeline      `json:"engagements"`
 	HostSecurity    map[string]any            `json:"host_security"`
 	TestEnv         map[string]any            `json:"test_env"`
 	SourcesStatus   map[string]map[string]any `json:"sources_status"`
 }
 
 func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q string, port int, ports []int, status *sourceStatus) viewState {
+	return s.stateWith(now, window, who, ip, endpoint, q, port, ports, status, false)
+}
+
+// stateWith is state with an option to keep only requests that carry engagement evidence.
+func (s *store) stateWith(now time.Time, window time.Duration, who, ip, endpoint, q string, port int, ports []int, status *sourceStatus, engagedOnly bool) viewState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cutoff := now.Add(-window)
@@ -811,6 +822,9 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 			continue
 		}
 		if endpoint != "" && e.Route != endpoint {
+			continue
+		}
+		if engagedOnly && engagementRefOf(e) == nil {
 			continue
 		}
 		if query != "" {
@@ -862,6 +876,7 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 	for i := 0; i < len(filtered) && i < feedSize; i++ {
 		e := filtered[i]
 		e.Body = ""
+		e.Engagement = engagementRefOf(e)
 		feed = append(feed, e)
 	}
 	notableFeed := make([]event, 0, min(len(filtered), notableFeedSize))
@@ -872,6 +887,7 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		}
 		e.Signal = sig
 		e.Body = ""
+		e.Engagement = engagementRefOf(e)
 		notableFeed = append(notableFeed, e)
 		if len(notableFeed) >= notableFeedSize {
 			break
@@ -1174,113 +1190,104 @@ func (s *store) state(now time.Time, window time.Duration, who, ip, endpoint, q 
 		AIActivity:      aiActivity,
 		LiteLLMChains:   liteLLMChains,
 		Chains:          chains,
-		Engagements:     buildEngagements(filtered),
 		HostSecurity:    hostSec,
 		TestEnv:         testEnv,
 		SourcesStatus:   status.get(),
 	}
 }
 
-func buildEngagements(events []event) []engagementTimeline {
-	byID := make(map[string]*engagementTimeline)
-	for _, capture := range events {
-		if capture.Kind != "request" || capture.Source != "capture" {
-			continue
+// engagementItem keeps only the validated, non-sensitive fields of one engagement observation.
+func engagementItem(capture event, observation engagementObservation) (engagementEvent, bool) {
+	if capture.Kind != "request" || capture.Source != "capture" || !engagementIDRE.MatchString(observation.ID) ||
+		observation.Event != "loot_issued" && observation.Event != "credential_presented" {
+		return engagementEvent{}, false
+	}
+	item := engagementEvent{
+		Seq: capture.Seq, Time: capture.Time.UTC().Format(time.RFC3339Nano), Event: observation.Event,
+		Port: capture.Port, PeerChange: observation.PeerChange, at: capture.Time,
+	}
+	if engagementIDRE.MatchString(capture.RequestID) {
+		item.RequestID = capture.RequestID
+	}
+	if engagementIDRE.MatchString(observation.IssuedRequestID) {
+		item.IssuedRequestID = observation.IssuedRequestID
+	}
+	if len(capture.Route) <= 2048 && !strings.ContainsAny(capture.Route, "?#") {
+		valid := true
+		for _, r := range capture.Route {
+			if r < 0x20 || r == 0x7f {
+				valid = false
+				break
+			}
 		}
+		if valid {
+			item.Route = capture.Route
+		}
+	}
+	if item.Port < 1 || item.Port > 65535 {
+		item.Port = 0
+	}
+	switch capture.ResponseWrite {
+	case "complete_local_write", "partial_local_write", "unknown":
+		item.ResponseWrite = capture.ResponseWrite
+	}
+	if responseSHARE.MatchString(capture.ResponseSHA256) {
+		item.ResponseSHA256 = capture.ResponseSHA256
+	}
+	switch observation.Prerequisite {
+	case "prerequisite_not_finalized", "partial_local_write":
+		item.Prerequisite = observation.Prerequisite
+	}
+	return item, true
+}
+
+func engagementRefOf(e event) *engagementRef {
+	for _, observation := range e.Engagements {
+		if item, ok := engagementItem(e, observation); ok {
+			return &engagementRef{ID: observation.ID, StateLimited: observation.StateLimited, engagementEvent: item}
+		}
+	}
+	return nil
+}
+
+// buildThread lists the events of one engagement, oldest first. EventCount and the time range
+// cover every matching observation; Events keeps the newest maxEngagementEvents.
+func buildThread(events []event, id string) *engagementTimeline {
+	thread := &engagementTimeline{EngagementID: id}
+	for _, capture := range events {
 		for _, observation := range capture.Engagements {
-			if !engagementIDRE.MatchString(observation.ID) ||
-				observation.Event != "loot_issued" && observation.Event != "credential_presented" {
+			if observation.ID != id {
 				continue
 			}
-			timeline := byID[observation.ID]
-			if timeline == nil {
-				timeline = &engagementTimeline{EngagementID: observation.ID}
-				byID[observation.ID] = timeline
+			if item, ok := engagementItem(capture, observation); ok {
+				thread.Events = append(thread.Events, item)
+				thread.StateLimited = thread.StateLimited || observation.StateLimited
 			}
-			item := engagementEvent{
-				Time: capture.Time.UTC().Format(time.RFC3339Nano), Event: observation.Event,
-				Port: capture.Port, PeerChange: observation.PeerChange, at: capture.Time,
-			}
-			if engagementIDRE.MatchString(capture.RequestID) {
-				item.RequestID = capture.RequestID
-			}
-			if engagementIDRE.MatchString(observation.IssuedRequestID) {
-				item.IssuedRequestID = observation.IssuedRequestID
-			}
-			if len(capture.Route) <= 2048 && !strings.ContainsAny(capture.Route, "?#") {
-				valid := true
-				for _, r := range capture.Route {
-					if r < 0x20 || r == 0x7f {
-						valid = false
-						break
-					}
-				}
-				if valid {
-					item.Route = capture.Route
-				}
-			}
-			if item.Port < 1 || item.Port > 65535 {
-				item.Port = 0
-			}
-			switch capture.ResponseWrite {
-			case "complete_local_write", "partial_local_write", "unknown":
-				item.ResponseWrite = capture.ResponseWrite
-			}
-			if responseSHARE.MatchString(capture.ResponseSHA256) {
-				item.ResponseSHA256 = capture.ResponseSHA256
-			}
-			switch observation.Prerequisite {
-			case "prerequisite_not_finalized", "partial_local_write":
-				item.Prerequisite = observation.Prerequisite
-			}
-			timeline.Events = append(timeline.Events, item)
-			timeline.StateLimited = timeline.StateLimited || observation.StateLimited
 		}
 	}
-
-	timelines := make([]engagementTimeline, 0, len(byID))
-	for _, timeline := range byID {
-		sort.SliceStable(timeline.Events, func(i, j int) bool {
-			a, b := timeline.Events[i], timeline.Events[j]
-			if !a.at.Equal(b.at) {
-				return a.at.Before(b.at)
-			}
-			for _, key := range [][2]string{
-				{a.RequestID, b.RequestID}, {a.Event, b.Event}, {a.IssuedRequestID, b.IssuedRequestID},
-				{a.Route, b.Route}, {a.ResponseWrite, b.ResponseWrite}, {a.ResponseSHA256, b.ResponseSHA256},
-				{a.Prerequisite, b.Prerequisite},
-			} {
-				if key[0] != key[1] {
-					return key[0] < key[1]
-				}
-			}
-			if a.Port != b.Port {
-				return a.Port < b.Port
-			}
-			if (a.PeerChange == nil) != (b.PeerChange == nil) {
-				return a.PeerChange == nil
-			}
-			return a.PeerChange != nil && b.PeerChange != nil && !*a.PeerChange && *b.PeerChange
-		})
-		timeline.EventCount = len(timeline.Events)
-		timeline.FirstSeen = timeline.Events[0].Time
-		timeline.LastSeen = timeline.Events[len(timeline.Events)-1].Time
-		timeline.last = timeline.Events[len(timeline.Events)-1].at
-		if len(timeline.Events) > maxEngagementEvents {
-			timeline.Events = timeline.Events[len(timeline.Events)-maxEngagementEvents:]
-		}
-		timelines = append(timelines, *timeline)
+	if len(thread.Events) == 0 {
+		return nil
 	}
-	sort.Slice(timelines, func(i, j int) bool {
-		if !timelines[i].last.Equal(timelines[j].last) {
-			return timelines[i].last.After(timelines[j].last)
+	sort.SliceStable(thread.Events, func(i, j int) bool {
+		a, b := thread.Events[i], thread.Events[j]
+		if !a.at.Equal(b.at) {
+			return a.at.Before(b.at)
 		}
-		return timelines[i].EngagementID < timelines[j].EngagementID
+		return a.Seq < b.Seq
 	})
-	if len(timelines) > maxEngagements {
-		timelines = timelines[:maxEngagements]
+	thread.EventCount = len(thread.Events)
+	thread.FirstSeen = thread.Events[0].Time
+	thread.LastSeen = thread.Events[len(thread.Events)-1].Time
+	if len(thread.Events) > maxEngagementEvents {
+		thread.Events = thread.Events[len(thread.Events)-maxEngagementEvents:]
 	}
-	return timelines
+	return thread
+}
+
+func (s *store) thread(id string) *engagementTimeline {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return buildThread(s.events, id)
 }
 
 func notableSignal(e event) string {
@@ -1648,7 +1655,7 @@ func handler(st *store, allowedHosts map[string]bool, ports []int, status *sourc
 		default:
 			window = time.Hour
 		}
-		state := st.state(time.Now(), window, who, ip, endpoint, q, port, ports, status)
+		state := st.stateWith(time.Now(), window, who, ip, endpoint, q, port, ports, status, r.URL.Query().Get("engaged") == "1")
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(state)
 	})
@@ -1663,8 +1670,16 @@ func handler(st *store, allowedHosts map[string]bool, ports []int, status *sourc
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
+		e.Engagement = engagementRefOf(e)
+		detail := struct {
+			event
+			Thread *engagementTimeline `json:"thread,omitempty"`
+		}{event: e}
+		if e.Engagement != nil {
+			detail.Thread = st.thread(e.Engagement.ID)
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(e)
+		json.NewEncoder(w).Encode(detail)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if !allowedHosts[r.Host] || r.Method != "GET" {
