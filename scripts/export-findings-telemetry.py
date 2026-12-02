@@ -14,6 +14,7 @@ import ipaddress
 import json
 import re
 import sys
+import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -116,6 +117,18 @@ SECRET_PATTERNS = [
     re.compile(r'Bearer\s+[A-Za-z0-9._\-]{12,}', re.I),
 ]
 
+ENTROPY_TOKEN_RE = re.compile(r'\b[A-Za-z0-9._-]{24,}\b')
+
+
+def scrub_entropy_token(match):
+    token = match.group(0)
+    if re.fullmatch(r'[0-9a-fA-F]{32,}', token):
+        return '[redacted-secret]'
+    if any(c.isdigit() for c in token) and any(c.islower() for c in token) and any(c in '._' for c in token):
+        return '[redacted-secret]'
+    return token
+
+
 FINGERPRINT_PATTERNS = [
     (re.compile(r'reply with (?:exactly|only|just)', re.I), 'Deterministic token/value verification trap'),
     (re.compile(r'output only', re.I), 'Deterministic output-constraint verification'),
@@ -152,6 +165,7 @@ def scrub_text(text: str, max_len: int = 8000) -> str:
     out = IPV4_RE.sub(lambda m: m.group(0) if m.group(0) in ('127.0.0.1', '0.0.0.0') else '[redacted-ip]', text)
     for pat in SECRET_PATTERNS:
         out = pat.sub('[redacted-secret]', out)
+    out = ENTROPY_TOKEN_RE.sub(scrub_entropy_token, out)
     if len(out) > max_len:
         out = out[:max_len] + f'\n... [truncated {len(out) - max_len} chars]'
     return out
@@ -184,9 +198,9 @@ def scrub_headers(row: dict) -> dict:
 
 
 def safe_route(route: str, path: str) -> str:
-    if route and route != '/unmatched':
+    if isinstance(route, str) and route and route != '/unmatched':
         return route
-    if not path:
+    if not isinstance(path, str) or not path:
         return '/unmatched'
     clean = path.split('?', 1)[0]
     if clean.startswith(('/v1/', '/api/', '/openai/', '/ollama/', '/anthropic/', '/mcp')):
@@ -195,6 +209,90 @@ def safe_route(route: str, path: str) -> str:
         if re.fullmatch(r'/[a-zA-Z0-9._/\-{}:-]+', joined) and len(joined) <= 48:
             return joined
     return '/unmatched'
+
+
+RFC3339_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$')
+ENGAGEMENT_ROUTE_RE = re.compile(r'^/[a-zA-Z0-9._/\-{}:-]{0,127}$')
+ENGAGEMENT_EVENTS = {'loot_issued', 'credential_presented'}
+RESPONSE_WRITES = {'complete_local_write', 'partial_local_write', 'unknown'}
+PREREQUISITES = {'prerequisite_not_finalized', 'partial_local_write'}
+MAX_ENGAGEMENTS = 50
+MAX_ENGAGEMENT_EVENTS = 32
+
+
+def parse_rfc3339(value):
+    if not isinstance(value, str) or not RFC3339_RE.fullmatch(value):
+        return None
+    try:
+        return dt.datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def is_server_uuid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = uuid.UUID(value)
+    except (ValueError, AttributeError):
+        return False
+    return str(parsed) == value and parsed.version == 4 and parsed.variant == uuid.RFC_4122
+
+
+def sanitize_engagement_observation(row, observation, when):
+    """Return one allowlisted event, or None when any captured field is invalid."""
+    if not isinstance(observation, dict):
+        return None
+    engagement_id = observation.get('id')
+    event_name = observation.get('event')
+    state = observation.get('state', '')
+    if (
+        not is_server_uuid(engagement_id)
+        or not isinstance(event_name, str)
+        or event_name not in ENGAGEMENT_EVENTS
+        or not isinstance(state, str)
+        or state not in ('', 'state_limited')
+    ):
+        return None
+
+    event = {'time': when.isoformat().replace('+00:00', 'Z')}
+    if 'request_id' in row:
+        if not is_server_uuid(row['request_id']):
+            return None
+        event['request_id'] = row['request_id']
+    event['event'] = event_name
+
+    if 'route' in row:
+        route = row['route']
+        if not isinstance(route, str) or not ENGAGEMENT_ROUTE_RE.fullmatch(route):
+            return None
+        event['route'] = route
+    if 'port' in row:
+        port = row['port']
+        if type(port) is not int or not 1 <= port <= 65535:
+            return None
+        event['port'] = port
+    if 'response_write' in row:
+        if not isinstance(row['response_write'], str) or row['response_write'] not in RESPONSE_WRITES:
+            return None
+        event['response_write'] = row['response_write']
+    if 'response_sha256' in row:
+        if not isinstance(row['response_sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', row['response_sha256']):
+            return None
+        event['response_sha256'] = row['response_sha256']
+    if 'issued_request_id' in observation:
+        if not is_server_uuid(observation['issued_request_id']):
+            return None
+        event['issued_request_id'] = observation['issued_request_id']
+    if 'prerequisite' in observation:
+        if not isinstance(observation['prerequisite'], str) or observation['prerequisite'] not in PREREQUISITES:
+            return None
+        event['prerequisite'] = observation['prerequisite']
+    if 'peer_change' in observation:
+        if type(observation['peer_change']) is not bool:
+            return None
+        event['peer_change'] = observation['peer_change']
+    return engagement_id, event, state == 'state_limited'
 
 
 def extract_prompt_info(body_obj: dict):
@@ -270,9 +368,14 @@ def extract_prompt_info(body_obj: dict):
 
 
 def classify_request(row: dict, info: dict, mcp_method: str) -> str:
-    route = row.get('route', '') or ''
-    path = (row.get('path', '') or '').lower()
-    probe = row.get('probe', '') or ''
+    route = row.get('route', '')
+    if not isinstance(route, str):
+        route = ''
+    path = row.get('path', '')
+    path = path.lower() if isinstance(path, str) else ''
+    probe = row.get('probe', '')
+    if not isinstance(probe, str):
+        probe = ''
 
     if info['hasTools']:
         return 'tool_hijack'
@@ -382,6 +485,8 @@ def main():
     })
 
     candidate_events = []
+    engagement_events = defaultdict(list)
+    engagement_state_limited = set()
     min_ts = None
     max_ts = None
 
@@ -411,14 +516,30 @@ def main():
                     continue
 
                 ts_str = row.get('time', '')
-                when = dt.datetime.fromisoformat(ts_str.replace('Z', '+00:00')).astimezone(UTC)
+                when = parse_rfc3339(ts_str)
+                if when is None:
+                    continue
                 if min_ts is None or when < min_ts:
                     min_ts = when
                 if max_ts is None or when > max_ts:
                     max_ts = when
 
+                observations = row.get('engagements', [])
+                if isinstance(observations, list):
+                    for observation in observations:
+                        sanitized = sanitize_engagement_observation(row, observation, when)
+                        if sanitized is None:
+                            continue
+                        engagement_id, engagement_event, state_limited = sanitized
+                        engagement_events[engagement_id].append((when, engagement_event))
+                        if state_limited:
+                            engagement_state_limited.add(engagement_id)
+
                 ph = anon_hash(str(ip))
-                port = int(row.get('port', 0) or 0)
+                try:
+                    port = int(row.get('port', 0) or 0)
+                except (TypeError, ValueError):
+                    port = 80
                 if port not in PERSONAS:
                     port = 80 if port == 0 else port
                 method = (row.get('method', 'GET') or 'GET')[:10]
@@ -678,6 +799,27 @@ def main():
         for day, cnts in sorted(matrix_by_day.items())
     }
 
+    engagements_out = []
+    for engagement_id, captured_events in engagement_events.items():
+        captured_events.sort(key=lambda item: (
+            item[0],
+            item[1].get('request_id', ''),
+            json.dumps(item[1], ensure_ascii=False, sort_keys=True, separators=(',', ':')),
+        ))
+        engagements_out.append({
+            'engagement_id': engagement_id,
+            'first_seen': captured_events[0][1]['time'],
+            'last_seen': captured_events[-1][1]['time'],
+            'event_count': len(captured_events),
+            'state_limited': engagement_id in engagement_state_limited,
+            'events': [event for _, event in captured_events[-MAX_ENGAGEMENT_EVENTS:]],
+            '_last_seen_sort': captured_events[-1][0],
+        })
+    engagements_out.sort(key=lambda engagement: (-engagement['_last_seen_sort'].timestamp(), engagement['engagement_id']))
+    engagements_out = engagements_out[:MAX_ENGAGEMENTS]
+    for engagement in engagements_out:
+        del engagement['_last_seen_sort']
+
     payload = {
         'schemaVersion': 2,
         'generatedAt': dt.datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
@@ -718,6 +860,13 @@ def main():
         'mcpMethods': [{'method': m, 'count': c} for m, c in mcp_methods.most_common(10)],
         'campaigns': campaigns,
         'events': exported_events,
+        'engagement_summary': {
+            'observed': len(engagement_events),
+            'events': sum(len(events) for events in engagement_events.values()),
+            'state_limited': len(engagement_state_limited),
+            'exported': len(engagements_out),
+        },
+        'engagements': engagements_out,
     }
 
     args.out.write_text(json.dumps(payload, separators=(',', ':'), ensure_ascii=False) + '\n')

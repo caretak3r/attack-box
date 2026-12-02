@@ -57,6 +57,28 @@ export type TelemetryEvent = {
   body: string
 }
 
+export type EngagementTimelineEvent = {
+  time: string
+  request_id?: string
+  event: 'loot_issued' | 'credential_presented'
+  route?: string
+  port?: number
+  response_write?: 'complete_local_write' | 'partial_local_write' | 'unknown'
+  response_sha256?: string
+  issued_request_id?: string
+  prerequisite?: 'prerequisite_not_finalized' | 'partial_local_write'
+  peer_change?: boolean
+}
+
+export type TelemetryEngagement = {
+  engagement_id: string
+  first_seen: string
+  last_seen: string
+  event_count: number
+  state_limited: boolean
+  events: EngagementTimelineEvent[]
+}
+
 export type TelemetryCampaign = {
   actor: string
   aiRequests: number
@@ -155,6 +177,8 @@ export type TelemetryDataset = {
   mcpMethods: Array<{ method: string; count: number }>
   campaigns: TelemetryCampaign[]
   events: TelemetryEvent[]
+  engagement_summary?: { observed: number; events: number; state_limited: number; exported: number }
+  engagements?: TelemetryEngagement[]
 }
 
 export type DayData = {

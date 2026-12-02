@@ -5,11 +5,14 @@ import Link from 'next/link'
 import { journeys } from './journeys'
 import { actorDossiers } from './actors/actors'
 import { ThreatLandscape3D } from './ThreatLandscape3D'
+import { EngagementSearch } from './engagement-search'
 import {
   THREAT_TAG_META,
   VECTOR_COLORS,
   type DayData,
+  type EngagementTimelineEvent,
   type TelemetryDataset,
+  type TelemetryEngagement,
   type TelemetryEvent,
   type ThreatTag,
   type VectorId,
@@ -21,13 +24,14 @@ type Props = {
   telemetry: TelemetryDataset
 }
 
-type ActiveTab = 'ledger' | 'dossiers' | 'vectors' | 'campaigns' | 'archive'
+type ActiveTab = 'ledger' | 'dossiers' | 'vectors' | 'campaigns' | 'engagements' | 'archive'
 
 const TAB_TO_HASH: Record<ActiveTab, string> = {
   ledger: 'request-logs',
   dossiers: 'attack-dossiers',
   vectors: 'attack-taxonomy',
   campaigns: 'top-ai-actors',
+  engagements: 'engagement-timelines',
   archive: 'peer-journeys',
 }
 
@@ -44,6 +48,8 @@ const HASH_TO_TAB: Record<string, ActiveTab> = {
   'top-ai-actors': 'campaigns',
   campaigns: 'campaigns',
   actors: 'campaigns',
+  'engagement-timelines': 'engagements',
+  engagements: 'engagements',
   'peer-journeys': 'archive',
   archive: 'archive',
   journeys: 'archive',
@@ -55,6 +61,105 @@ const VALID_THREATS = new Set<string>(Object.keys(THREAT_TAG_META))
 function parseTabHash(hash: string): ActiveTab | null {
   const key = hash.replace(/^#/, '').trim().toLowerCase()
   return HASH_TO_TAB[key] ?? null
+}
+
+const SERVER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
+const SAFE_ROUTE = /^\/[a-zA-Z0-9._/\-{}:-]{0,127}$/
+const SHA256 = /^[0-9a-f]{64}$/
+const MAX_ENGAGEMENTS = 50
+const MAX_ENGAGEMENT_EVENTS = 32
+const ENGAGEMENT_EVENTS: Record<string, true> = { loot_issued: true, credential_presented: true }
+const WRITE_STATES: Record<string, true> = {
+  complete_local_write: true,
+  partial_local_write: true,
+  unknown: true,
+}
+const PREREQUISITES: Record<string, true> = { prerequisite_not_finalized: true, partial_local_write: true }
+
+function isTime(value: unknown): value is string {
+  return typeof value === 'string' && RFC3339.test(value) && Number.isFinite(Date.parse(value))
+}
+
+function sanitizeEngagements(input: TelemetryDataset['engagements']): TelemetryEngagement[] {
+  if (!Array.isArray(input)) return []
+  const timelines: TelemetryEngagement[] = []
+  for (const value of input as unknown[]) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+    const candidate = value as Partial<TelemetryEngagement>
+    if (
+      typeof candidate.engagement_id !== 'string' ||
+      !SERVER_UUID.test(candidate.engagement_id) ||
+      !isTime(candidate.first_seen) ||
+      !isTime(candidate.last_seen) ||
+      typeof candidate.event_count !== 'number' ||
+      !Number.isInteger(candidate.event_count) ||
+      candidate.event_count < 0 ||
+      Date.parse(candidate.first_seen) > Date.parse(candidate.last_seen) ||
+      typeof candidate.state_limited !== 'boolean' ||
+      !Array.isArray(candidate.events)
+    ) {
+      continue
+    }
+    const events: EngagementTimelineEvent[] = []
+    for (const eventValue of candidate.events as unknown[]) {
+      if (typeof eventValue !== 'object' || eventValue === null || Array.isArray(eventValue)) continue
+      const raw = eventValue as Partial<EngagementTimelineEvent>
+      if (!isTime(raw.time) || typeof raw.event !== 'string' || !Object.hasOwn(ENGAGEMENT_EVENTS, raw.event)) continue
+      const event: EngagementTimelineEvent = { time: raw.time, event: raw.event }
+      if (raw.request_id !== undefined) {
+        if (typeof raw.request_id !== 'string' || !SERVER_UUID.test(raw.request_id)) continue
+        event.request_id = raw.request_id
+      }
+      if (raw.route !== undefined) {
+        if (typeof raw.route !== 'string' || !SAFE_ROUTE.test(raw.route)) continue
+        event.route = raw.route
+      }
+      if (raw.port !== undefined) {
+        if (typeof raw.port !== 'number' || !Number.isInteger(raw.port) || raw.port < 1 || raw.port > 65535) continue
+        event.port = raw.port
+      }
+      if (raw.response_write !== undefined) {
+        if (typeof raw.response_write !== 'string' || !Object.hasOwn(WRITE_STATES, raw.response_write)) continue
+        event.response_write = raw.response_write
+      }
+      if (raw.response_sha256 !== undefined) {
+        if (typeof raw.response_sha256 !== 'string' || !SHA256.test(raw.response_sha256)) continue
+        event.response_sha256 = raw.response_sha256
+      }
+      if (raw.issued_request_id !== undefined) {
+        if (typeof raw.issued_request_id !== 'string' || !SERVER_UUID.test(raw.issued_request_id)) continue
+        event.issued_request_id = raw.issued_request_id
+      }
+      if (raw.prerequisite !== undefined) {
+        if (typeof raw.prerequisite !== 'string' || !Object.hasOwn(PREREQUISITES, raw.prerequisite)) continue
+        event.prerequisite = raw.prerequisite
+      }
+      if (raw.peer_change !== undefined) {
+        if (typeof raw.peer_change !== 'boolean') continue
+        event.peer_change = raw.peer_change
+      }
+      events.push(event)
+    }
+    if (events.length === 0) continue
+    events.sort(
+      (a, b) =>
+        Date.parse(a.time) - Date.parse(b.time) ||
+        (a.request_id ?? '').localeCompare(b.request_id ?? '') ||
+        JSON.stringify(a).localeCompare(JSON.stringify(b)),
+    )
+    timelines.push({
+      engagement_id: candidate.engagement_id,
+      first_seen: candidate.first_seen,
+      last_seen: candidate.last_seen,
+      event_count: Math.max(candidate.event_count, events.length),
+      state_limited: candidate.state_limited,
+      events: events.slice(-MAX_ENGAGEMENT_EVENTS),
+    })
+  }
+  return timelines
+    .sort((a, b) => Date.parse(b.last_seen) - Date.parse(a.last_seen) || a.engagement_id.localeCompare(b.engagement_id))
+    .slice(0, MAX_ENGAGEMENTS)
 }
 
 type StatePatch = {
@@ -100,6 +205,9 @@ export function FindingsViewer({ days, telemetry }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const tabsRef = useRef<HTMLDivElement | null>(null)
   const validPorts = useMemo(() => new Set(telemetry.personas.map(p => p.port)), [telemetry.personas])
+  const engagements = useMemo(() => sanitizeEngagements(telemetry.engagements), [telemetry.engagements])
+  const limitedEngagements = telemetry.engagement_summary?.state_limited ?? engagements.filter(e => e.state_limited).length
+  const observedEngagements = telemetry.engagement_summary?.observed ?? engagements.length
 
   useEffect(() => {
     const sync = (scrollOnHash: boolean) => {
@@ -692,6 +800,15 @@ export function FindingsViewer({ days, telemetry }: Props) {
             type="button"
             role="tab"
             className={styles.tabBtn}
+            aria-selected={activeTab === 'engagements'}
+            onClick={() => applyState({ tab: 'engagements' })}
+          >
+            Engagements ({fmt(engagements.length)})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={styles.tabBtn}
             aria-selected={activeTab === 'archive'}
             onClick={() => applyState({ tab: 'archive' })}
           >
@@ -1077,7 +1194,12 @@ export function FindingsViewer({ days, telemetry }: Props) {
           </div>
         )}
 
-        {/* TAB 4: Deep-Dive Peer Journeys, Daily Archive & Host Containment */}
+        {/* Static, sanitized outside engagement events, searchable by field */}
+        {activeTab === 'engagements' && (
+          <EngagementSearch engagements={engagements} observed={observedEngagements} limited={limitedEngagements} />
+        )}
+
+        {/* TAB 5: Deep-Dive Peer Journeys, Daily Archive & Host Containment */}
         {activeTab === 'archive' && (
           <div className={styles.tabPanel}>
             <div className={styles.journeyGrid}>

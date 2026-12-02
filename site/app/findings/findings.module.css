@@ -820,6 +820,46 @@
   font-weight: 700;
 }
 
+.engagementIntro {
+  max-width: 75ch;
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.engagementIntro p {
+  margin: 0 0 7px;
+}
+
+.engagementIntro code {
+  font-family: var(--mono);
+  color: var(--ink);
+}
+
+.emptyState {
+  padding: 20px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.emptyState h3 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.emptyState p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.hashCell {
+  min-width: 180px;
+  word-break: break-all;
+}
+
 .journeyGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -876,4 +916,93 @@
   .canvasBox {
     height: 360px;
   }
+  }
+
+.eqSearch {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.eqHelp {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.eqHelp code {
+  font-family: var(--mono);
+  color: var(--ink);
+}
+
+.eqFacets {
+  margin-bottom: 12px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.eqFacetRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.eqFacetRow .filterLabel {
+  min-width: 96px;
+}
+
+.eqCount {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.eqHist {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 48px;
+  margin-bottom: 10px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.eqBar {
+  flex: 1 1 0;
+  min-width: 0;
+  background: var(--accent);
+}
+
+.eqLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.eqLink[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.eqLink:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.eqTable th,
+.eqTable td {
+  white-space: nowrap;
+  word-break: normal;
+}
+
+.pill[aria-pressed='true'] .eqCount {
+  color: inherit;
 }

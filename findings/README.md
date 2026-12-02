@@ -78,3 +78,13 @@ These case reports follow one anonymized TCP peer at a time with a chronological
 ## Publication Hygiene
 
 Public findings exclude raw source and destination IP addresses, raw capture files, credentials, cookies, full user-agent strings, and unreviewed prompt free text. Actors are identified only by salted opaque IDs (`Actor-01`, `Actor-02`, ...). Prompt behavior is reported through exact cleared benign phrases or explicit structural signatures. Client-supplied headers, model names, and tool definitions are treated as untrusted claims, not proof of identity or execution.
+
+### Engagement timelines
+
+The static **Engagements** tab uses only outside records admitted by the exporter's operator and non-public-address filters. Each timeline contains `engagement_id`, `first_seen`, `last_seen`, `event_count`, `state_limited`, and `events`. An event can contain only `time`, `request_id`, `event`, `route`, `port`, `response_write`, `response_sha256`, `issued_request_id`, `prerequisite`, and `peer_change`. Event names are `loot_issued` and `credential_presented`.
+
+The export shows at most 50 engagements and the newest 32 events for each. `engagement_summary` records observed and exported engagement totals. `event_count`, `first_seen`, and `last_seen` cover all admitted observations before the event display limit.
+
+The **Engagements** tab shows these events as one searchable table. Type `field:value` filters, use `-` to exclude, or click a field value. Fields: `engagement`, `event`, `write`, `prerequisite`, `port`, `route`, `request`, `issued`, `sha`, `peer_change`, and `limited`. A repeated field means OR. Different fields mean AND. `last:1h` and `last:1d` count back from the newest event. The search text is in the page URL as `eq`.
+
+This structure excludes peers and IP addresses, targets and query strings, headers, bodies, user agents, raw loot, credentials, and raw capture material. `complete_local_write` means the local writer accepted all offered bytes and started hashing before the first write call. It does not prove client receipt, reading, or SDK execution. `state_limited` identifies incomplete local evidence; it never identifies abandonment. Missing engagement fields in legacy telemetry produce an empty timeline view, not an export error.
