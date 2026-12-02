@@ -42,24 +42,29 @@ type Capture struct {
 }
 
 type captureRecord struct {
-	Time          string      `json:"time"`
-	Peer          string      `json:"peer"`
-	Method        string      `json:"method"`
-	Target        string      `json:"target"`
-	Host          string      `json:"host,omitempty"`
-	UserAgent     string      `json:"user_agent,omitempty"`
-	Route         string      `json:"route"`
-	Status        int         `json:"status"`
-	Probe         string      `json:"probe,omitempty"`
-	ChatACK       string      `json:"chat_ack,omitempty"`
-	Loot          []string    `json:"loot,omitempty"` // fake secrets that the answer handed out
-	Port          int         `json:"port,omitempty"`
-	Proto         string      `json:"proto,omitempty"`
-	Headers       [][2]string `json:"headers,omitempty"`
-	Body          string      `json:"body,omitempty"`
-	BodyBytes     int         `json:"body_bytes,omitempty"`
-	BodySHA256    string      `json:"body_sha256,omitempty"`
-	BodyTruncated bool        `json:"body_truncated,omitempty"`
+	Time           string                  `json:"time"`
+	RequestID      string                  `json:"request_id"`
+	Peer           string                  `json:"peer"`
+	Method         string                  `json:"method"`
+	Target         string                  `json:"target"`
+	Host           string                  `json:"host,omitempty"`
+	UserAgent      string                  `json:"user_agent,omitempty"`
+	Route          string                  `json:"route"`
+	Status         int                     `json:"status"`
+	Probe          string                  `json:"probe,omitempty"`
+	ChatACK        string                  `json:"chat_ack,omitempty"`
+	Loot           []string                `json:"loot,omitempty"` // fake secrets that the answer handed out
+	ResponseBytes  int64                   `json:"response_bytes,omitempty"`
+	ResponseSHA256 string                  `json:"response_sha256,omitempty"`
+	ResponseWrite  string                  `json:"response_write,omitempty"`
+	Engagements    []engagementObservation `json:"engagements,omitempty"`
+	Port           int                     `json:"port,omitempty"`
+	Proto          string                  `json:"proto,omitempty"`
+	Headers        [][2]string             `json:"headers,omitempty"`
+	Body           string                  `json:"body,omitempty"`
+	BodyBytes      int                     `json:"body_bytes,omitempty"`
+	BodySHA256     string                  `json:"body_sha256,omitempty"`
+	BodyTruncated  bool                    `json:"body_truncated,omitempty"`
 }
 
 // OpenCapture fails when dir cannot hold today's file, so a broken mount stops startup.
@@ -89,13 +94,33 @@ func (c *Capture) Record(r *http.Request, route string, status int, probe string
 	}
 
 	rec := captureRecord{
-		Time: c.now().UTC().Format(time.RFC3339Nano), Peer: clip(peer, captureHeader), Method: clip(r.Method, 32),
+		Time: c.now().UTC().Format(time.RFC3339Nano), RequestID: gatewayRequestID(r),
+		Peer: clip(peer, captureHeader), Method: clip(r.Method, 32),
 		Target: clip(r.RequestURI, captureTarget), Host: clip(r.Host, captureHeader), UserAgent: clip(r.UserAgent(), captureHeader),
 		Route: route, Status: status, Probe: probe, Port: requestPort(r), Proto: clip(r.Proto, 16),
+		Engagements: gatewayEngagementObservations(r),
 	}
 	if l, ok := r.Context().Value(gatewayLootKey{}).(*[]string); ok && len(*l) > 0 {
 		rec.Loot = *l
 	}
+	writeState, responseSHA := "", ""
+	if evidence := gatewayResponseFor(r); evidence != nil && evidence.enabled {
+		rec.ResponseBytes = evidence.written
+		if evidence.hash != nil {
+			responseSHA = hex.EncodeToString(evidence.hash.Sum(nil))
+			rec.ResponseSHA256 = responseSHA
+		}
+		switch {
+		case evidence.late || evidence.offered == 0 || evidence.hash == nil:
+			rec.ResponseWrite = "unknown"
+		case evidence.partial || evidence.offered != evidence.written:
+			rec.ResponseWrite = "partial_local_write"
+		default:
+			rec.ResponseWrite = "complete_local_write"
+		}
+		writeState = rec.ResponseWrite
+	}
+	gatewayFinalizeEngagements(r, writeState, responseSHA)
 
 	type headerPair struct {
 		name  string

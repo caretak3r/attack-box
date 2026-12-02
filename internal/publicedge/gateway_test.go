@@ -1,6 +1,7 @@
 package publicedge
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -261,6 +262,128 @@ func TestGatewayWriterFlush(t *testing.T) {
 	w.Flush()
 	if w.status != http.StatusOK {
 		t.Fatalf("expected status 200 after flush, got %d", w.status)
+	}
+}
+
+type gatewayShortResponseWriter struct{ header http.Header }
+
+func (w *gatewayShortResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+func (w *gatewayShortResponseWriter) WriteHeader(int) {}
+func (w *gatewayShortResponseWriter) Write(p []byte) (int, error) {
+	return len(p) / 2, io.ErrShortWrite
+}
+
+func TestGatewayWriterEvidence(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r = r.WithContext(withGatewayEvidence(r.Context()))
+	e := gatewayResponseFor(r)
+	w := &gatewayWriter{ResponseWriter: &gatewayShortResponseWriter{}, evidence: e}
+	gatewayObserveLoot(r, "synthetic-short-write")
+	if _, err := w.Write([]byte("abcd")); err == nil {
+		t.Fatal("expected the short write error")
+	}
+	if !e.partial || e.offered != 4 || e.written != 2 {
+		t.Fatalf("unexpected write accounting: %+v", e)
+	}
+	if got, want := fmt.Sprintf("%x", e.hash.Sum(nil)), fmt.Sprintf("%x", sha256.Sum256([]byte("ab"))); got != want {
+		t.Fatalf("digest = %s, want accepted-prefix digest %s", got, want)
+	}
+
+	r = httptest.NewRequest("GET", "/", nil)
+	r = r.WithContext(withGatewayEvidence(r.Context()))
+	e = gatewayResponseFor(r)
+	w = &gatewayWriter{ResponseWriter: httptest.NewRecorder(), evidence: e}
+	if _, err := w.WriteString(""); err != nil {
+		t.Fatal(err)
+	}
+	gatewayObserveLoot(r, "synthetic-late-loot")
+	if !e.late {
+		t.Fatal("loot issued after a write must mark the response late")
+	}
+	if _, err := w.WriteString("-after"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprintf("%x", e.hash.Sum(nil)), fmt.Sprintf("%x", sha256.Sum256([]byte("-after"))); got != want {
+		t.Fatalf("late digest = %s, want %s", got, want)
+	}
+}
+
+func TestGatewayLootEvidenceChain(t *testing.T) {
+	dir := t.TempDir()
+	c, err := OpenCapture(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	g := NewGateway(nil)
+	g.Capture = c
+
+	r := httptest.NewRequest("GET", "/.env", nil)
+	r.RemoteAddr = "203.0.113.42:12345"
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r.WithContext(WithPort(r.Context(), 80)))
+	if w.Code != 200 {
+		t.Fatalf("env answer status = %d", w.Code)
+	}
+
+	readRecords := func() []captureRecord {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "capture-"+time.Now().UTC().Format("20060102")+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		records := make([]captureRecord, 0, len(lines))
+		for _, line := range lines {
+			var rec captureRecord
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatal(err)
+			}
+			records = append(records, rec)
+		}
+		return records
+	}
+	first := readRecords()[0]
+	if first.RequestID == "" || first.ResponseWrite != "complete_local_write" {
+		t.Fatalf("missing finalized response evidence: %+v", first)
+	}
+	if first.ResponseBytes != int64(w.Body.Len()) {
+		t.Fatalf("response bytes = %d, want %d", first.ResponseBytes, w.Body.Len())
+	}
+	if want := fmt.Sprintf("%x", sha256.Sum256(w.Body.Bytes())); first.ResponseSHA256 != want {
+		t.Fatalf("response digest = %q, want %q", first.ResponseSHA256, want)
+	}
+	if len(first.Loot) == 0 || len(first.Engagements) != 1 {
+		t.Fatalf("missing loot engagement: %+v", first)
+	}
+	issued := first.Engagements[0]
+	if issued.Event != "loot_issued" || issued.IssuedRequestID != first.RequestID {
+		t.Fatalf("unexpected issuance: %+v", issued)
+	}
+
+	r = httptest.NewRequest("GET", "/v1/models", nil)
+	r.RemoteAddr = "203.0.113.42:12345"
+	r.Header.Set("Authorization", "Bearer "+first.Loot[0])
+	g.ServeHTTP(httptest.NewRecorder(), r)
+	records := readRecords()
+	if len(records) != 2 {
+		t.Fatalf("capture records = %d, want 2", len(records))
+	}
+	second := records[1]
+	if second.RequestID == first.RequestID || len(second.Engagements) != 1 {
+		t.Fatalf("unexpected later request evidence: %+v", second)
+	}
+	presented := second.Engagements[0]
+	if presented.ID != issued.ID || presented.Event != "credential_presented" || presented.IssuedRequestID != first.RequestID {
+		t.Fatalf("later credential is not linked to issuance: %+v", presented)
+	}
+	if presented.Prerequisite != "" {
+		t.Fatalf("finalized prerequisite still labelled: %+v", presented)
 	}
 }
 

@@ -23,7 +23,9 @@ func issueLoot(r *http.Request, values ...string) {
 	}
 	for _, v := range values {
 		if v != "" && len(*l) < gatewayLootMax {
-			*l = append(*l, clip(v, 512))
+			v = clip(v, 512)
+			*l = append(*l, v)
+			gatewayObserveLoot(r, v)
 		}
 	}
 }

@@ -235,8 +235,9 @@ func gatewayName(s string) bool {
 
 func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 	ctx, span := g.tracer.Start(baggage.ContextWithoutBaggage(req.Context()), "public.request", trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindServer))
-	r := req.WithContext(context.WithValue(ctx, gatewayLootKey{}, new([]string)))
-	w := &gatewayWriter{ResponseWriter: base}
+	r := req.WithContext(withGatewayEvidence(ctx))
+	w := &gatewayWriter{ResponseWriter: base, evidence: gatewayResponseFor(r)}
+	gatewayResolveEngagement(r)
 	route := "/unmatched"
 	var counted *gatewayBodyCounter
 	var bodyRec *captureBodyRecorder
@@ -268,7 +269,7 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 			}
 			if source, kind, value := gatewayCredential(r); source != "" {
 				attrs = append(attrs, attribute.String("attackbox.credential.source", source), attribute.String("attackbox.credential.type", kind))
-				if value != "" {
+				if value != "" && gatewayCredentialSpanAllowed(r) {
 					attrs = append(attrs, attribute.String("attackbox.credential.value", value))
 				}
 			}
@@ -426,7 +427,8 @@ func (b *gatewayBodyCounter) Read(p []byte) (int, error) {
 
 type gatewayWriter struct {
 	http.ResponseWriter
-	status int
+	status   int
+	evidence *gatewayResponseEvidence
 }
 
 func (w *gatewayWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -445,14 +447,56 @@ func (w *gatewayWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	if e := w.evidence; e != nil {
+		started := e.writeStarted
+		e.writeStarted = true
+		e.offered += int64(len(b))
+		e.written += int64(n)
+		if err != nil || n != len(b) {
+			e.partial = true
+		}
+		if e.enabled {
+			if e.hash == nil {
+				if started {
+					e.late = true
+				}
+				e.hash = sha256.New()
+			}
+			if n > 0 {
+				_, _ = e.hash.Write(b[:n])
+			}
+		}
+	}
+	return n, err
 }
 
 func (w *gatewayWriter) WriteString(s string) (int, error) {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	return io.WriteString(w.ResponseWriter, s)
+	n, err := io.WriteString(w.ResponseWriter, s)
+	if e := w.evidence; e != nil {
+		started := e.writeStarted
+		e.writeStarted = true
+		e.offered += int64(len(s))
+		e.written += int64(n)
+		if err != nil || n != len(s) {
+			e.partial = true
+		}
+		if e.enabled {
+			if e.hash == nil {
+				if started {
+					e.late = true
+				}
+				e.hash = sha256.New()
+			}
+			if n > 0 {
+				_, _ = io.WriteString(e.hash, s[:n])
+			}
+		}
+	}
+	return n, err
 }
 
 func (w *gatewayWriter) Flush() {

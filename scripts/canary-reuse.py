@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from datetime import datetime
 import glob
 import hashlib
 import hmac
@@ -18,6 +19,10 @@ JWT_PATTERN = re.compile(r"^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)
 BEARER_PREFIX = re.compile(r"^Bearer\s+", re.IGNORECASE)
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{12,}")
 COOKIE_TOKEN = re.compile(r"\btoken=([^;\s]+)")
+
+
+def _utc_datetime(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def _parse_jsonl(path):
@@ -93,8 +98,37 @@ def _build_token_index(loot_values):
     return token_to_values
 
 
+def _make_reuse(issued, rec, where, matched_secret):
+    reuse = {
+        "issued_at": issued["time"],
+        "issued_peer": issued["peer"],
+        "issued_port": issued["port"],
+        "issued_route": issued["route"],
+        "used_at": rec["time"],
+        "used_peer": rec.get("peer", ""),
+        "same_peer": rec.get("peer", "") == issued["peer"],
+        "used_port": rec.get("port"),
+        "used_route": rec.get("route", ""),
+        "method": rec.get("method", ""),
+        "where": where,
+        "fingerprint": _fingerprint(matched_secret),
+    }
+    if "request_id" in issued:
+        reuse["issued_request_id"] = issued["request_id"]
+    if "request_id" in rec:
+        reuse["used_request_id"] = rec["request_id"]
+    if "response_write" in issued:
+        reuse["issued_response_write"] = issued["response_write"]
+    if "response_sha256" in issued:
+        reuse["issued_response_sha256"] = issued["response_sha256"]
+    return reuse
+
+
 def _find_reuses(records):
-    records = sorted(records, key=lambda r: r.get("time", ""))
+    records = sorted(
+        (rec for rec in records if rec.get("time") and UTC_TIME.match(rec["time"])),
+        key=lambda rec: _utc_datetime(rec["time"]),
+    )
     
     loot_index = {}
     for rec in records:
@@ -114,12 +148,16 @@ def _find_reuses(records):
             if secret and secret not in loot_index:
                 loot_index[secret] = {
                     "time": time_val,
+                    "sort_time": _utc_datetime(time_val),
                     "peer": peer,
                     "port": port,
                     "route": route,
                     "method": method,
                     "path": path,
                 }
+                for field in ("request_id", "response_write", "response_sha256"):
+                    if field in rec:
+                        loot_index[secret][field] = rec[field]
     
     token_index = _build_token_index(loot_index.keys())
     
@@ -140,6 +178,7 @@ def _find_reuses(records):
         target = rec.get("target", "")
         headers = rec.get("headers", [])
         body = rec.get("body", "")
+        record_time = _utc_datetime(time_val)
         
         candidates = set()
         
@@ -159,7 +198,7 @@ def _find_reuses(records):
         
         for secret in candidates:
             issued = loot_index[secret]
-            if time_val <= issued["time"]:
+            if record_time <= issued["sort_time"]:
                 continue
             
             found_in = []
@@ -190,20 +229,7 @@ def _find_reuses(records):
                         break
             
             for where, matched_secret in found_in:
-                reuses.append({
-                    "issued_at": issued["time"],
-                    "issued_peer": issued["peer"],
-                    "issued_port": issued["port"],
-                    "issued_route": issued["route"],
-                    "used_at": time_val,
-                    "used_peer": peer,
-                    "same_peer": peer == issued["peer"],
-                    "used_port": port,
-                    "used_route": route,
-                    "method": method,
-                    "where": where,
-                    "fingerprint": _fingerprint(matched_secret),
-                })
+                reuses.append(_make_reuse(issued, rec, where, matched_secret))
         
         bearer_jwts = set()
         for name, value in headers:
@@ -221,48 +247,69 @@ def _find_reuses(records):
                 matched_secret = checked_jwts[jwt_token]
                 if matched_secret:
                     issued = loot_index[matched_secret]
-                    if time_val > issued["time"]:
-                        reuses.append({
-                            "issued_at": issued["time"],
-                            "issued_peer": issued["peer"],
-                            "issued_port": issued["port"],
-                            "issued_route": issued["route"],
-                            "used_at": time_val,
-                            "used_peer": peer,
-                            "same_peer": peer == issued["peer"],
-                            "used_port": port,
-                            "used_route": route,
-                            "method": method,
-                            "where": "jwt-signed-with",
-                            "fingerprint": _fingerprint(matched_secret),
-                        })
+                    if record_time > issued["sort_time"]:
+                        reuses.append(_make_reuse(issued, rec, "jwt-signed-with", matched_secret))
             else:
                 matched_secret = None
                 for secret in webui_secrets:
                     issued = loot_index[secret]
-                    if time_val <= issued["time"]:
+                    if record_time <= issued["sort_time"]:
                         continue
                     
                     if _check_jwt_signature(jwt_token, secret):
                         matched_secret = secret
-                        reuses.append({
-                            "issued_at": issued["time"],
-                            "issued_peer": issued["peer"],
-                            "issued_port": issued["port"],
-                            "issued_route": issued["route"],
-                            "used_at": time_val,
-                            "used_peer": peer,
-                            "same_peer": peer == issued["peer"],
-                            "used_port": port,
-                            "used_route": route,
-                            "method": method,
-                            "where": "jwt-signed-with",
-                            "fingerprint": _fingerprint(matched_secret),
-                        })
+                        reuses.append(_make_reuse(issued, rec, "jwt-signed-with", matched_secret))
                         break
                 checked_jwts[jwt_token] = matched_secret
     
     return loot_index, reuses
+
+
+def _build_timelines(records):
+    engagements = {}
+    for rec in records:
+        time_val = rec.get("time")
+        if not time_val or not UTC_TIME.match(time_val):
+            continue
+        for observation in rec.get("engagements", []):
+            engagement_id = observation.get("id")
+            if not engagement_id:
+                continue
+            engagement = engagements.setdefault(engagement_id, {"events": [], "state_limited": False})
+            event = {"time": time_val, "_sort_time": _utc_datetime(time_val)}
+            if "request_id" in rec:
+                event["request_id"] = rec["request_id"]
+            event["event"] = observation.get("event", "")
+            for field in ("route", "port", "response_write", "response_sha256"):
+                if field in rec:
+                    event[field] = rec[field]
+            for field in ("issued_request_id", "prerequisite", "peer_change"):
+                if field in observation:
+                    event[field] = observation[field]
+            engagement["events"].append(event)
+            if observation.get("state") == "state_limited":
+                engagement["state_limited"] = True
+
+    timelines = []
+    for engagement_id in sorted(engagements):
+        engagement = engagements[engagement_id]
+        events = engagement["events"]
+        events.sort(key=lambda event: (
+            event["_sort_time"],
+            event.get("request_id", ""),
+            json.dumps({k: v for k, v in event.items() if k != "_sort_time"}, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        ))
+        for event in events:
+            del event["_sort_time"]
+        timelines.append({
+            "engagement_id": engagement_id,
+            "first_seen": events[0]["time"],
+            "last_seen": events[-1]["time"],
+            "event_count": len(events),
+            "state_limited": engagement["state_limited"],
+            "events": events,
+        })
+    return timelines
 
 
 def _print_table(reuses):
@@ -292,6 +339,7 @@ def main(argv=None):
         help="capture files or glob patterns (default: ~/.local/share/attackbox-evidence/var/lib/attackbox-public-capture/requests/capture-*.jsonl)",
     )
     parser.add_argument("--json", action="store_true", help="output JSONL instead of text table")
+    parser.add_argument("--timelines", action="store_true", help="output per-engagement timelines as JSONL")
     
     args = parser.parse_args(argv)
     
@@ -318,6 +366,10 @@ def main(argv=None):
     records = []
     for path in paths:
         records.extend(_parse_jsonl(path))
+
+    if args.timelines:
+        _print_json(_build_timelines(records))
+        return 0
     
     loot_index, reuses = _find_reuses(records)
     

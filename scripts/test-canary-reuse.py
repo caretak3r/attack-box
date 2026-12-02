@@ -486,7 +486,7 @@ def test_scale():
         
         for i, secret in enumerate(secrets):
             records.append({
-                "time": f"2026-11-29T00:{i//60:02d}:{i%60:02d}Z",
+                "time": f"2026-11-29T{(i//3600)%24:02d}:{(i//60)%60:02d}:{i%60:02d}Z",
                 "peer": f"203.0.113.{i % 256}",
                 "method": "GET",
                 "target": "/.env",
@@ -763,6 +763,256 @@ def test_jwt_webui_only():
         return True
 
 
+def test_linked_reuse_metadata():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        capture = os.path.join(tmpdir, "capture-linked.jsonl")
+        linked_secret = "sk-linked1234567890abcdef"
+        legacy_secret = "sk-legacy1234567890abcdef"
+        fractional_secret = "sk-fractional1234567890"
+        response_sha256 = "a" * 64
+        records = [
+            {
+                "time": "2026-11-29T19:00:00Z",
+                "request_id": "req-issue",
+                "peer": "203.0.113.140",
+                "method": "GET",
+                "target": "/.env",
+                "route": "/.env",
+                "port": 11434,
+                "headers": [],
+                "body": "",
+                "loot": [linked_secret],
+                "response_write": "partial_local_write",
+                "response_sha256": response_sha256,
+            },
+            {
+                "time": "2026-11-29T19:01:00Z",
+                "request_id": "req-use",
+                "peer": "203.0.113.141",
+                "method": "POST",
+                "target": "/api/chat",
+                "route": "/api/chat",
+                "port": 4000,
+                "headers": [["Authorization", f"Bearer {linked_secret}"]],
+                "body": "",
+                "loot": [],
+            },
+            {
+                "time": "2026-11-29T19:02:00Z",
+                "peer": "203.0.113.142",
+                "method": "GET",
+                "target": "/.env",
+                "route": "/.env",
+                "port": 11434,
+                "headers": [],
+                "body": "",
+                "loot": [legacy_secret],
+            },
+            {
+                "time": "2026-11-29T19:03:00Z",
+                "peer": "203.0.113.143",
+                "method": "POST",
+                "target": "/api/chat",
+                "route": "/api/chat",
+                "port": 4000,
+                "headers": [["Authorization", f"Bearer {legacy_secret}"]],
+                "body": "",
+                "loot": [],
+            },
+            {
+                "time": "2026-11-29T19:04:00Z",
+                "peer": "203.0.113.143",
+                "method": "POST",
+                "target": "/api/chat",
+                "route": "/api/chat",
+                "port": 4000,
+                "headers": [["Authorization", f"Bearer {fractional_secret}"]],
+                "body": "",
+                "loot": [],
+            },
+            {
+                "time": "2026-11-29T19:04:00.1Z",
+                "peer": "203.0.113.143",
+                "method": "GET",
+                "target": "/.env",
+                "route": "/.env",
+                "port": 11434,
+                "headers": [],
+                "body": "",
+                "loot": [fractional_secret],
+            },
+        ]
+        _write_jsonl(capture, records)
+
+        result = subprocess.run(
+            ["python3", "scripts/canary-reuse.py", "--json", capture],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            print(f"FAIL: linked_reuse_metadata exited {result.returncode}: {result.stderr}")
+            return False
+        reuses = [json.loads(line) for line in result.stdout.splitlines()]
+        if len(reuses) != 2:
+            print(f"FAIL: linked_reuse_metadata expected 2 reuses: {result.stdout}")
+            return False
+        linked = next(r for r in reuses if r["used_at"] == "2026-11-29T19:01:00Z")
+        expected = {
+            "issued_request_id": "req-issue",
+            "used_request_id": "req-use",
+            "issued_response_write": "partial_local_write",
+            "issued_response_sha256": response_sha256,
+        }
+        if any(linked.get(key) != value for key, value in expected.items()):
+            print(f"FAIL: linked_reuse_metadata missing linked evidence: {linked}")
+            return False
+        legacy = next(r for r in reuses if r["used_at"] == "2026-11-29T19:03:00Z")
+        if any(key in legacy for key in expected):
+            print(f"FAIL: linked_reuse_metadata changed legacy JSON shape: {legacy}")
+            return False
+
+        table = subprocess.run(
+            ["python3", "scripts/canary-reuse.py", capture],
+            capture_output=True,
+            text=True,
+        )
+        if table.returncode != 0 or table.stdout.count("header:Authorization") != 2:
+            print(f"FAIL: linked_reuse_metadata changed default table: {table.stdout} {table.stderr}")
+            return False
+        timelines = subprocess.run(
+            ["python3", "scripts/canary-reuse.py", "--timelines", capture],
+            capture_output=True,
+            text=True,
+        )
+        if timelines.returncode != 0 or timelines.stdout:
+            print(f"FAIL: linked_reuse_metadata legacy timelines not empty: {timelines.stdout}")
+            return False
+
+        print("PASS: linked_reuse_metadata")
+        return True
+
+
+def test_timelines():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        file1 = os.path.join(tmpdir, "capture-one.jsonl")
+        file2 = os.path.join(tmpdir, "capture-two.jsonl")
+        secret = "sk-timeline-secret-1234567890"
+        credential = "timeline-credential-1234567890"
+        records1 = [
+            {
+                "time": "2026-11-29T20:00:02Z",
+                "request_id": "req-b-002",
+                "route": "/second",
+                "port": 4000,
+                "headers": [["Authorization", f"Bearer {credential}"]],
+                "body": credential,
+                "response_write": "unknown",
+                "response_sha256": "c" * 64,
+                "engagements": [{
+                    "id": "eng-b",
+                    "event": "credential_presented",
+                    "issued_request_id": "req-b-001",
+                    "prerequisite": "prerequisite_not_finalized",
+                    "peer_change": True,
+                }],
+            },
+            {
+                "time": "2026-11-29T20:00:00.1Z",
+                "request_id": "req-a-002",
+                "route": "/retry",
+                "port": 3000,
+                "engagements": [{"id": "eng-a", "event": "credential_presented"}],
+            },
+            {
+                "time": "2026-11-29T20:00:01Z",
+                "request_id": "req-b-001",
+                "route": "/first",
+                "port": 3000,
+                "loot": [secret],
+                "response_write": "partial_local_write",
+                "response_sha256": "b" * 64,
+                "engagements": [{
+                    "id": "eng-b",
+                    "event": "loot_issued",
+                    "issued_request_id": "req-b-001",
+                    "state": "state_limited",
+                }],
+            },
+        ]
+        records2 = [{
+            "time": "2026-11-29T20:00:00Z",
+            "request_id": "req-a-001",
+            "route": "/first",
+            "port": 3000,
+            "response_write": "complete_local_write",
+            "response_sha256": "a" * 64,
+            "engagements": [{"id": "eng-a", "event": "loot_issued"}],
+        }]
+        _write_jsonl(file1, records1)
+        _write_jsonl(file2, records2)
+
+        outputs = []
+        for paths in ((file1, file2), (file2, file1)):
+            result = subprocess.run(
+                ["python3", "scripts/canary-reuse.py", "--timelines", *paths],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                print(f"FAIL: timelines exited {result.returncode}: {result.stderr}")
+                return False
+            outputs.append(result.stdout)
+        if outputs[0] != outputs[1]:
+            print("FAIL: timelines output depends on input file order")
+            return False
+        if secret in outputs[0] or credential in outputs[0]:
+            print("FAIL: timelines exposed loot or credential values")
+            return False
+
+        timelines = [json.loads(line) for line in outputs[0].splitlines()]
+        if [timeline["engagement_id"] for timeline in timelines] != ["eng-a", "eng-b"]:
+            print(f"FAIL: timelines wrong engagement ordering: {timelines}")
+            return False
+        expected_top_level = {"engagement_id", "first_seen", "last_seen", "event_count", "state_limited", "events"}
+        if any(set(timeline) != expected_top_level for timeline in timelines):
+            print(f"FAIL: timelines wrong top-level fields: {timelines}")
+            return False
+        first, second = timelines
+        if (first["first_seen"], first["last_seen"], first["event_count"], first["state_limited"]) != (
+            "2026-11-29T20:00:00Z", "2026-11-29T20:00:00.1Z", 2, False
+        ):
+            print(f"FAIL: timelines wrong first engagement summary: {first}")
+            return False
+        if [event["request_id"] for event in first["events"]] != ["req-a-001", "req-a-002"]:
+            print(f"FAIL: timelines not sorted by request ID for equal times: {first}")
+            return False
+        if (second["first_seen"], second["last_seen"], second["event_count"], second["state_limited"]) != (
+            "2026-11-29T20:00:01Z", "2026-11-29T20:00:02Z", 2, True
+        ):
+            print(f"FAIL: timelines wrong second engagement summary: {second}")
+            return False
+        peer_event = second["events"][1]
+        if (peer_event.get("peer_change") is not True or
+                peer_event.get("prerequisite") != "prerequisite_not_finalized" or
+                peer_event.get("issued_request_id") != "req-b-001"):
+            print(f"FAIL: timelines lost peer change, prerequisite, or issuance link: {peer_event}")
+            return False
+        write_states = {event.get("response_write") for timeline in timelines for event in timeline["events"]}
+        if write_states != {"complete_local_write", "partial_local_write", "unknown", None}:
+            print(f"FAIL: timelines wrong write states: {write_states}")
+            return False
+        allowed_event_fields = {
+            "time", "request_id", "event", "route", "port", "response_write",
+            "response_sha256", "issued_request_id", "prerequisite", "peer_change",
+        }
+        if any(set(event) - allowed_event_fields for timeline in timelines for event in timeline["events"]):
+            print("FAIL: timelines emitted fields outside the safe allowlist")
+            return False
+
+        print("PASS: timelines")
+        return True
+
+
 def main():
     os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     
@@ -777,6 +1027,8 @@ def main():
         test_jwt_cookie,
         test_database_url_password,
         test_jwt_webui_only,
+        test_linked_reuse_metadata,
+        test_timelines,
     ]
     
     passed = sum(1 for test in tests if test())

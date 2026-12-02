@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -336,4 +337,158 @@ func TestCaptureKeepsBodyThatNoHandlerReads(t *testing.T) {
 	if err := json.Unmarshal(raw, &rec); err != nil || w.Code != 200 || rec.Body != "probe-body" || rec.BodyBytes != 10 || rec.BodyTruncated {
 		t.Fatalf("status=%d record=%+v err=%v", w.Code, rec, err)
 	}
+}
+
+func TestCaptureRequestIDIsStable(t *testing.T) {
+	r := captureEvidenceRequest()
+	requestID := gatewayRequestID(r)
+	if requestID == "" {
+		t.Fatal("shared evidence context has no request ID")
+	}
+	if got := gatewayRequestID(r); got != requestID {
+		t.Fatalf("request ID changed from %q to %q", requestID, got)
+	}
+	rec, _ := recordCaptureForTest(t, r)
+	if rec.RequestID != requestID {
+		t.Fatalf("captured request ID = %q, want %q", rec.RequestID, requestID)
+	}
+}
+
+func TestCaptureOmitsResponseFieldsWithoutLootEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		sharedContext bool
+	}{
+		{name: "legacy request"},
+		{name: "evidence without loot", sharedContext: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/fixture", nil)
+			if test.sharedContext {
+				r = r.WithContext(withGatewayEvidence(r.Context()))
+			}
+			rec, raw := recordCaptureForTest(t, r)
+			if test.sharedContext && rec.RequestID == "" {
+				t.Fatal("shared evidence request ID was not captured")
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"response_bytes", "response_sha256", "response_write", "engagements"} {
+				if _, ok := fields[key]; ok {
+					t.Errorf("%s present without relevant evidence", key)
+				}
+			}
+		})
+	}
+}
+
+func TestCaptureResponseWriteEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		offered  int64
+		written  int64
+		accepted []byte
+		partial  bool
+		late     bool
+		want     string
+	}{
+		{name: "complete", offered: 5, written: 5, accepted: []byte("abcde"), want: "complete_local_write"},
+		{name: "partial short write", offered: 5, written: 2, accepted: []byte("ab"), want: "partial_local_write"},
+		{name: "partial write error", offered: 5, written: 5, accepted: []byte("abcde"), partial: true, want: "partial_local_write"},
+		{name: "unknown late", offered: 5, written: 5, accepted: []byte("abcde"), late: true, want: "unknown"},
+		{name: "unknown without offered bytes", want: "unknown"},
+		{name: "unknown late loot", offered: 5, written: 5, want: "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := captureEvidenceRequest()
+			evidence := gatewayResponseFor(r)
+			evidence.enabled = true
+			evidence.offered = test.offered
+			evidence.written = test.written
+			evidence.partial = test.partial
+			evidence.late = test.late
+			wantSHA := ""
+			if test.accepted != nil {
+				evidence.hash = sha256.New()
+				_, _ = evidence.hash.Write(test.accepted)
+				sum := sha256.Sum256(test.accepted)
+				wantSHA = hex.EncodeToString(sum[:])
+			}
+			rec, _ := recordCaptureForTest(t, r)
+			if rec.ResponseWrite != test.want || rec.ResponseBytes != test.written || rec.ResponseSHA256 != wantSHA {
+				t.Fatalf("response evidence = %q, %d, %q; want %q, %d, %q",
+					rec.ResponseWrite, rec.ResponseBytes, rec.ResponseSHA256, test.want, test.written, wantSHA)
+			}
+		})
+	}
+}
+
+func TestCaptureSerializesEngagementObservations(t *testing.T) {
+	r := captureEvidenceRequest()
+	gatewayObserveLoot(r, "fixture-"+gatewayUUID())
+	rec, _ := recordCaptureForTest(t, r)
+	if len(rec.Engagements) != 1 {
+		t.Fatalf("engagements = %+v, want one observation", rec.Engagements)
+	}
+	observation := rec.Engagements[0]
+	if observation.ID == "" || observation.Event != "loot_issued" {
+		t.Fatalf("engagement observation = %+v", observation)
+	}
+}
+
+func TestCaptureFinalizesEngagementPrerequisite(t *testing.T) {
+	token := "fixture-" + gatewayUUID()
+	first := captureEvidenceRequest()
+	first.Header.Set("Authorization", "Bearer "+token)
+	gatewayObserveLoot(first, token)
+	evidence := gatewayResponseFor(first)
+	evidence.offered = 1
+	evidence.written = 1
+	evidence.hash = sha256.New()
+	_, _ = evidence.hash.Write([]byte("x"))
+	firstRecord, _ := recordCaptureForTest(t, first)
+	if firstRecord.ResponseWrite != "complete_local_write" {
+		t.Fatalf("first response write = %q", firstRecord.ResponseWrite)
+	}
+
+	second := captureEvidenceRequest()
+	second.Header.Set("Authorization", "Bearer "+token)
+	gatewayResolveEngagement(second)
+	secondRecord, _ := recordCaptureForTest(t, second)
+	if len(secondRecord.Engagements) != 1 {
+		t.Fatalf("second engagements = %+v, want one observation", secondRecord.Engagements)
+	}
+	observation := secondRecord.Engagements[0]
+	if observation.Event != "credential_presented" || observation.IssuedRequestID != firstRecord.RequestID || observation.Prerequisite != "" {
+		t.Fatalf("finalized observation = %+v, first request ID %q", observation, firstRecord.RequestID)
+	}
+}
+
+func captureEvidenceRequest() *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/fixture", nil)
+	return r.WithContext(withGatewayEvidence(r.Context()))
+}
+
+func recordCaptureForTest(t *testing.T, r *http.Request) (captureRecord, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	c, err := openCapture(dir, func() time.Time { return time.Unix(0, 0).UTC() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Record(r, "/unmatched", http.StatusOK, "", nil)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "capture-19700101.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec captureRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec, raw
 }

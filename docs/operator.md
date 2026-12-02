@@ -259,6 +259,8 @@ The script finds loot values in these places: HTTP header values, request target
 
 By default, the script reads all capture files in `~/.local/share/attackbox-evidence/var/lib/attackbox-public-capture/requests/`. You can give specific files as arguments. The output shows when and where each loot value was first issued and when and where it was reused. It shows a fingerprint of each value, never the full value. Use `--json` to get JSONL output instead of a text table.
 
+Use `--timelines` to get one JSONL record for each engagement. A record contains the first and last request times, the event count, a `state_limited` flag, and ordered events. Events link request IDs, routes, ports, response hashes, and local-write states. They also record peer changes and unfinished prerequisites. The output contains no raw loot values. Capture files without engagement fields still work with the existing reuse report. Engagement resolution references the latest issuance of a token. The legacy reuse report keeps the first issuance that it finds.
+
 ## Stop, restart, recovery, and rebuild
 
 For a planned stop, close public ingress first, then stop bait, adapters, and shipper. The bait handles SIGTERM within its configured deadline. The shipper checkpoints confirmed remote delivery and preserves unacknowledged records for restart. It does not empty the disk queue on shutdown. Keep systemd stop limits consistent with application deadlines.
