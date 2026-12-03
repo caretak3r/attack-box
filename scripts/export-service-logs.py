@@ -41,6 +41,10 @@ SERVICE_SLUGS = {
     80: ('http-edge-80', 'HTTP Plaintext Edge'),
 }
 
+# shortcut: keeps the first N records per client, service and UTC day, so one flood cannot grow a file without limit.
+MAX_PER_CLIENT_DAY = 500
+OMITTED_REPEATS = 0
+
 SENSITIVE_HEADERS = {'authorization', 'x-api-key', 'cookie', 'set-cookie', 'proxy-authorization', 'x-auth-token'}
 
 IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
@@ -99,7 +103,9 @@ def scrub_headers(row: dict) -> dict:
 def export_http_gateway(archive: Path, own_ips: set, out_dir: Path):
     out_dir.mkdir(parents=True, exist_ok=True)
     req_dir = archive / 'var/lib/attackbox-public-capture/requests'
+    global OMITTED_REPEATS
     buckets: dict[int, list[str]] = defaultdict(list)
+    seen: Counter = Counter()
 
     for f in sorted(req_dir.glob('capture-*.jsonl')):
         with f.open('rb') as fh:
@@ -114,6 +120,11 @@ def export_http_gateway(archive: Path, own_ips: set, out_dir: Path):
                 port = int(row.get('port', 0) or 0)
                 if port not in SERVICE_SLUGS:
                     port = 80
+                day_key = (str(ip), port, str(row.get('time', ''))[:10])
+                seen[day_key] += 1
+                if seen[day_key] > MAX_PER_CLIENT_DAY:
+                    OMITTED_REPEATS += 1
+                    continue
                 body = row.get('body', '') or ''
                 rec = {
                     'time': row.get('time', ''),
@@ -283,7 +294,7 @@ def main():
         '',
         '## 1. Public HTTP Gateway Logs (`http-gateway/`)',
         '',
-        'Every outside HTTP request across all ten simulated AI API decoys, including headers and request bodies.',
+        f'Every outside HTTP request across all ten simulated AI API decoys, including headers and request bodies. Repeats beyond {MAX_PER_CLIENT_DAY} records per client, service and UTC day are omitted ({OMITTED_REPEATS:,} in this export); `telemetry.json` counts every request.',
         '',
         '| Service Log File | Decoy Service | Records | Size |',
         '|---|---|---:|---:|',

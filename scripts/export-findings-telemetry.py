@@ -224,6 +224,8 @@ ENGAGEMENT_EVENTS = {'loot_issued', 'credential_presented'}
 RESPONSE_WRITES = {'complete_local_write', 'partial_local_write', 'unknown'}
 PREREQUISITES = {'prerequisite_not_finalized', 'partial_local_write'}
 MAX_ENGAGEMENT_LEDGER_EVENTS = 1000
+# A flood from one client must not grow the page data without limit. Totals are counted before this cap.
+MAX_FLOOD_EVENTS = 200
 
 
 def parse_rfc3339(value):
@@ -698,7 +700,15 @@ def main():
     # Requests that issued or presented synthetic loot stay in the ledger, newest first by cap, so a thread is readable.
     engaged = [ev for ev in candidate_events if ev['engagement']][-MAX_ENGAGEMENT_LEDGER_EVENTS:]
     kept = {id(ev) for ev in engaged}
-    with_body = [ev for ev in candidate_events if id(ev) in kept or is_rich(ev)]
+    flood = defaultdict(int)
+
+    def within_flood_cap(ev):
+        if ev['threatTags']:
+            return True
+        flood[(ev['ph'], ev['day'], ev['vector'])] += 1
+        return flood[(ev['ph'], ev['day'], ev['vector'])] <= MAX_FLOOD_EVENTS
+
+    with_body = [ev for ev in candidate_events if id(ev) in kept or (is_rich(ev) and within_flood_cap(ev))]
     with_body_ids = {id(ev) for ev in with_body}
     without_body = [ev for ev in candidate_events if id(ev) not in with_body_ids and not ev['engagement']]
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS LaunchAgent. Publish only the two reviewed artifacts for each UTC day.
+# macOS LaunchAgent. Publish the reviewed day reports, then refresh the dashboard data files.
 set -euo pipefail
 umask 077
 export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes -oConnectTimeout=10 -oForwardAgent=no -oClearAllForwardings=yes'
@@ -13,7 +13,7 @@ trap 'rm -rf -- "$work"' EXIT
 git clone --quiet --depth=1 --single-branch --branch main "$origin" "$work/repo"
 cd "$work/repo"
 # Never run new code from a remote checkout with the operator's SSH identity.
-for file in scripts/daily-findings.py scripts/scan-secrets.sh .githooks/pre-commit .githooks/pre-push; do
+for file in scripts/daily-findings.py scripts/export-findings-telemetry.py scripts/export-service-logs.py scripts/scan-secrets.sh .githooks/pre-commit .githooks/pre-push; do
   if [[ ! -f "$file" || -L "$file" ]] || ! cmp -s "$trusted/$file" "$file"; then
     echo "Publisher code changed: review and reinstall $file" >&2
     exit 1
@@ -38,4 +38,20 @@ for n in 6 5 4 3 2 1; do
     git push origin HEAD:refs/heads/main
   fi
 done
+# The site builds from these files, and every push to main deploys it. Nothing is committed unless both exports pass.
+# findings/request-archive stays manual: its published days are immutable and reviewed before release.
+data=(findings/telemetry.json findings/logs)
+if python3 -I scripts/export-findings-telemetry.py "$@" &&
+  python3 -I scripts/export-service-logs.py "$@"; then
+  git add -- "${data[@]}"
+  if git diff --cached --quiet -- "${data[@]}"; then
+    echo 'dashboard data: already published'
+  else
+    git commit --only -m "chore(findings): refresh dashboard data through $(date -u +%F) UTC" -- "${data[@]}"
+    git push origin HEAD:refs/heads/main
+  fi
+else
+  echo 'dashboard data: export failed, nothing committed' >&2
+  failed=1
+fi
 exit "$failed"
