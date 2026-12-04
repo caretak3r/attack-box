@@ -6,11 +6,13 @@
 |---|---|
 | Actor ID | `actor-1a9840b72d` |
 | First Seen (UTC) | `2026-11-27T13:06:21.543817849Z` |
-| Last Seen (UTC) | `2026-11-28T14:59:27.367535987Z` |
-| Total Requests | `15` (all HTTP `200` synthetic responses across `2026-11-27` and `2026-11-28`) |
-| Ports / Personas | `:8080` (`llama.cpp` persona, 8 requests), `:8188` (`ComfyUI` persona serving OpenAI/Anthropic routes, 7 requests) |
+| Last Seen (UTC) | `2026-12-03T14:35:19.414103845Z` |
+| Total Requests | `39` (`33` HTTP `200`, `3` HTTP `404`, `3` HTTP `413` across `2026-11-27`, `2026-11-28` and `2026-12-03`) |
+| Ports / Personas | `:8080` (`llama.cpp` persona, 8 requests), `:8188` (`ComfyUI` persona serving OpenAI/Anthropic routes, 31 requests) |
 | Primary Threat Class | Automated LLM capability fingerprinting, tool-calling verification, and direct prompt-injection probing |
 | Containment Result | `0` executions (all requests answered with deterministic synthetic responses; no model inference or tool call occurred) |
+
+> Summary metrics refreshed through 2026-12-04 UTC from the full capture. The journey and walkthrough below describe the original window, 2026-11-27 to 2026-11-28 (15 requests).
 
 ## Executive Profile & Reasoning
 

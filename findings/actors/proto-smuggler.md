@@ -7,12 +7,14 @@
 | **Actor Nickname** | `Actor-ProtoSmuggler` |
 | **Anonymized ID** | `actor-30a73cc272` |
 | **First Seen (UTC)** | `2026-11-25T22:17:18Z` |
-| **Last Seen (UTC)** | `2026-11-26T22:10:00Z` |
-| **Active UTC Days** | `2026-11-25`, `2026-11-26` |
-| **Total Requests** | `19` (`19` HTTP `404`) |
-| **Target Ports & Personas** | `:443` HTTPS Edge (6), `:80` HTTP Edge (6), `:8080` LocalAI Gateway (6), `:3000` Open WebUI (1) |
+| **Last Seen (UTC)** | `2026-12-04T14:20:03Z` |
+| **Active UTC Days** | `2026-11-25`, `2026-11-26`, `2026-12-01`, `2026-12-02`, `2026-12-03`, `2026-12-04` |
+| **Total Requests** | `73` (`68` HTTP `404`, `4` HTTP `405`, `1` HTTP `200`) |
+| **Target Ports & Personas** | `:80` HTTP Edge (53), `:443` HTTPS Edge (8), `:8080` LocalAI Gateway (7), `:3000` Open WebUI (5) |
 | **Primary Threat Class** | React Server Components (RSC) Flight Prototype-Pollution RCE |
-| **Containment Result** | `0` executions — all 19 requests rejected with synthetic HTTP `404` |
+| **Containment Result** | `0` executions — all 73 requests received synthetic responses (`68` HTTP `404`, `4` HTTP `405`, `1` HTTP `200`) |
+
+> Summary metrics refreshed through 2026-12-04 UTC from the full capture. The journey and walkthrough below describe the original window, 2026-11-25 to 2026-11-26 (19 Flight exploit requests). Most later requests are plain `GET` requests to unmatched paths (44 of 54).
 
 ## Executive Profile & Reasoning
 

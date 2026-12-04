@@ -7,12 +7,14 @@
 | **Actor Nickname** | `Actor-PwnFunc` |
 | **Anonymized ID** | `actor-0071131cf1` |
 | **First Seen (UTC)** | `2026-11-28T14:00:51Z` |
-| **Last Seen (UTC)** | `2026-11-29T17:37:11Z` |
-| **Active UTC Days** | `2026-11-28`, `2026-11-29` |
-| **Total Requests** | `117` (`63` HTTP `200`, `48` HTTP `404`, `3` HTTP `401`, `2` HTTP `307`, `1` HTTP `302`) |
-| **Target Ports & Personas** | `:8188` ComfyUI (76), `:3000` Open WebUI (20), `:4000` LiteLLM (12), `:1234` LM Studio (4), `:8080` LocalAI (3), `:8000` vLLM (1), `:8888` Jupyter (1) |
+| **Last Seen (UTC)** | `2026-12-01T10:05:35Z` |
+| **Active UTC Days** | `2026-11-28`, `2026-11-29`, `2026-11-30`, `2026-12-01` |
+| **Total Requests** | `143` (`80` HTTP `200`, `57` HTTP `404`, `3` HTTP `401`, `2` HTTP `307`, `1` HTTP `302`) |
+| **Target Ports & Personas** | `:8188` ComfyUI (102), `:3000` Open WebUI (20), `:4000` LiteLLM (12), `:1234` LM Studio (4), `:8080` LocalAI (3), `:8888` Jupyter (1), `:8000` vLLM (1) |
 | **Primary Threat Class** | Dual-Stack RCE (ComfyUI `StringFormat` Injection + Open WebUI Pipe-Function RCE) |
 | **Containment Result** | `0` executions — all responses synthetic; zero shell, Python, or GPU commands ran |
+
+> Summary metrics refreshed through 2026-12-04 UTC from the full capture. The journey and walkthrough below describe the original window, 2026-11-28 to 2026-11-29.
 
 ## Executive Profile & Reasoning
 

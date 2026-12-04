@@ -6,11 +6,13 @@
 |---|---|
 | **Actor ID** | `actor-1ae6294727` (`Actor-ShellNode`) |
 | **First Seen (UTC)** | `2026-11-28T16:56:55.912072571Z` |
-| **Last Seen (UTC)** | `2026-11-29T09:31:25.428149545Z` |
-| **Total Requests** | `402` (`201` HTTP `200`, `194` HTTP `404`, `6` HTTP `401`, `1` HTTP `302`) |
-| **Ports / Personas** | 7 ports: `8188` ComfyUI (`310`), `4000` LiteLLM proxy (`70`), `8000` vLLM (`11`), `3000` Open WebUI (`8`), `80` HTTP gateway (`1`), `8080` llama.cpp (`1`), `8888` Jupyter Server (`1`) |
+| **Last Seen (UTC)** | `2026-12-03T01:58:47.651537885Z` |
+| **Total Requests** | `1489` (`826` HTTP `200`, `483` HTTP `404`, `73` HTTP `401`, `55` HTTP `405`, `27` HTTP `403`, `13` HTTP `400`, `9` HTTP `302`, `3` HTTP `307`) |
+| **Ports / Personas** | 8 ports: `8188` ComfyUI (`525`), `3000` Open WebUI (`520`), `4000` LiteLLM proxy (`217`), `8888` Jupyter Server (`124`), `8000` vLLM (`62`), `8080` llama.cpp (`30`), `1234` LM Studio (`8`), `80` HTTP gateway (`3`) |
 | **Primary Threat Class** | ComfyUI custom-node RCE (`ShellCodeNode` / `PythonCodeNode`), multi-port AI service enumeration, `.env` credential harvesting, and LiteLLM proxy abuse / `base_url` callback probing |
 | **Containment Result** | `0` executions (`0` commands run, `0` outbound connections opened, `0` real credentials exposed) |
+
+> Summary metrics refreshed through 2026-12-04 UTC from the full capture, on 5 active UTC days (2026-11-28, 2026-11-29, 2026-11-30, 2026-12-02, 2026-12-03). The journey and walkthrough below describe the original window, 2026-11-28 to 2026-11-29 (402 requests, 7 ports).
 
 ---
 

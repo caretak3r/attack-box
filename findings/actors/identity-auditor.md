@@ -6,11 +6,13 @@
 | --- | --- |
 | Actor ID | `actor-e5f88e5931` (`Actor-IdentityAuditor`) |
 | First Seen UTC | `2026-11-27T12:49:10.583535699Z` |
-| Last Seen UTC | `2026-11-29T17:44:34.793707863Z` |
-| Total Requests | `42` across 3 consecutive UTC days (`2026-11-27`, `2026-11-28`, `2026-11-29`) |
-| Ports / Personas | `:8080` (`22` requests, OpenAI-compatible `/v1/models` and `/v1/chat/completions`); `:443` (`20` requests, OpenAI-compatible `/v1/models`, `/v1/chat/completions`, and Anthropic `/v1/messages`) |
+| Last Seen UTC | `2026-12-01T12:49:36.79359784Z` |
+| Total Requests | `78` across 5 consecutive UTC days (`2026-11-27`, `2026-11-28`, `2026-11-29`, `2026-11-30`, `2026-12-01`) |
+| Ports / Personas | `:8080` (`38` requests, OpenAI-compatible `/v1/models` and `/v1/chat/completions`); `:443` (`30` requests, OpenAI-compatible `/v1/models`, `/v1/chat/completions`, and Anthropic `/v1/messages`); `:3000` (`10` requests) |
 | Primary Threat Class | Automated Model-Identity Verification & Anti-Honeypot Fingerprinting (`User-Agent: scanner-go/1`) |
-| Containment Result | 0 executions (all 42 requests received synthetic gateway responses; 38 `200`, 4 `401`; no backend inference, code execution, or host interaction) |
+| Containment Result | 0 executions (all 78 requests received synthetic gateway responses; 70 `200`, 8 `401`; no backend inference, code execution, or host interaction) |
+
+> Summary metrics refreshed through 2026-12-04 UTC from the full capture. The journey and walkthrough below describe the original window, 2026-11-27 to 2026-11-29 (42 requests).
 
 ## Executive Profile & Reasoning
 

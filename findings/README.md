@@ -54,7 +54,7 @@ Beginning-to-end educational dossiers for ten distinct public threat actors (int
 | Actor Nickname | Anonymized ID | Threat Class | Dossier |
 |---|---|---|---|
 | **Actor-AgentSwarm** | `actor-2dfe4f37ab` | Multi-Agent Coding & Shell Swarm | [agent-swarm.md](actors/agent-swarm.md) |
-| **Actor-PipeFuzzer** | `actor-5a74d22a8f` | 4-Day ComfyUI + Open WebUI Pipe Fuzzer | [pipe-fuzzer.md](actors/pipe-fuzzer.md) |
+| **Actor-PipeFuzzer** | `actor-5a74d22a8f` | 7-Day ComfyUI + Open WebUI Pipe Fuzzer | [pipe-fuzzer.md](actors/pipe-fuzzer.md) |
 | **Actor-GraphHunter** | `actor-a2221c8d1b` | Autonomous Pentest Agent / 413 | [graph-hunter.md](actors/graph-hunter.md) |
 | **Actor-ShellScholar** | `actor-332c95e0cd` | Autonomous Shell Agent (Ollama) | [shell-scholar.md](actors/shell-scholar.md) |
 | **Actor-PwnFunc** | `actor-0071131cf1` | ComfyUI + Open WebUI RCE | [pwn-func.md](actors/pwn-func.md) |
@@ -65,6 +65,7 @@ Beginning-to-end educational dossiers for ten distinct public threat actors (int
 | **Actor-PromptBreaker** | `actor-1a9840b72d` | Prompt Injection & Fingerprint | [prompt-breaker.md](actors/prompt-breaker.md) |
 | **Actor-MCPCrawler** | `actor-c69310b5e7` | MCP JSON-RPC Tool Enumeration | [mcp-crawler.md](actors/mcp-crawler.md) |
 | **Actor-IdentityAuditor** | `actor-e5f88e5931` | Multi-Day Anti-Honeypot Probe | [identity-auditor.md](actors/identity-auditor.md) |
+| **Actor-CanaryProber** | `actor-415f7a49c7`, `actor-b9c67be5b8`, `actor-081f88f304` | API-Key & Endpoint Validator, Arithmetic Canary (138,371 requests, Dec 3) | [canary-prober.md](actors/canary-prober.md) |
 
 ## Deep-Dive Peer Journeys
 

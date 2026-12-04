@@ -1,4 +1,4 @@
-# Actor-PipeFuzzer · Persistent 4-Day ComfyUI & Randomized Open WebUI Pipe Fuzzer
+# Actor-PipeFuzzer · Persistent 7-Day ComfyUI & Randomized Open WebUI Pipe Fuzzer
 
 ## Dossier Summary
 
@@ -7,12 +7,14 @@
 | **Actor Nickname** | `Actor-PipeFuzzer` |
 | **Anonymized ID** | `actor-5a74d22a8f` |
 | **First Seen (UTC)** | `2026-11-28T16:17:54Z` |
-| **Last Seen (UTC)** | `2026-12-01T13:51:24Z` |
-| **Active UTC Days** | `2026-11-28`, `2026-11-29`, `2026-11-30`, `2026-12-01` |
-| **Total Requests** | `277` (`62` HTTP `200`, `195` HTTP `404`, `20` HTTP `400`) |
-| **Target Ports & Personas** | `:8188` ComfyUI (239), `:3000` Open WebUI (38) |
+| **Last Seen (UTC)** | `2026-12-04T14:58:20Z` |
+| **Active UTC Days** | `2026-11-28`, `2026-11-29`, `2026-11-30`, `2026-12-01`, `2026-12-02`, `2026-12-03`, `2026-12-04` |
+| **Total Requests** | `758` (`364` HTTP `200`, `297` HTTP `404`, `93` HTTP `400`, `2` HTTP `403`, `2` HTTP `302`) |
+| **Target Ports & Personas** | `:8188` ComfyUI (705), `:3000` Open WebUI (39), `:8888` Jupyter (7), `:8080` LocalAI (6), `:4000` LiteLLM (1) |
 | **Primary Threat Class** | Automated Multi-Stage Open WebUI Pipe-Function RCE + ComfyUI Probing |
 | **Containment Result** | `0` executions — all responses synthetic; zero Python or shell code ran |
+
+> Summary metrics refreshed through 2026-12-04 UTC from the full capture. The journey and walkthrough below describe the original window, 2026-11-28 to 2026-12-01.
 
 ## Executive Profile & Reasoning
 
