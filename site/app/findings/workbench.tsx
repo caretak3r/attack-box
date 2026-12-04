@@ -251,18 +251,26 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
   const listRef = useRef<HTMLDivElement | null>(null)
 
   // The URL is the source of truth; typing updates it in place, other controls push a history entry.
-  useEffect(() => setDraft(query), [query])
+  // True while the box holds typed text that is not submitted yet; any query change from elsewhere ends it.
+  const typing = useRef(false)
+  useEffect(() => {
+    if (query !== draft) typing.current = false
+    setDraft(query)
+  }, [query])
   const deferred = useDeferredValue(draft)
   const tokens = useMemo(() => parseLedgerQuery(deferred), [deferred])
   const found = useMemo(() => newest.filter(e => ledgerMatches(e, tokens)), [newest, tokens])
   useEffect(() => setShown(PAGE), [deferred])
-  // A new filter clears an inspected request it no longer matches. Only a filter change does this,
-  // so a thread step outside the current filter stays open until the next search.
+  // A submitted filter clears an inspected request it no longer matches. Typing does not, and a thread
+  // step outside the current filter stays open until the next search.
   useEffect(() => {
-    if (selectedId && !found.some(e => e.id === selectedId)) onSelect(null)
+    if (!typing.current && selectedId && !found.some(e => e.id === selectedId)) onSelect(null)
   }, [found])
 
-  const commit = (next: string) => onQuery(next.replace(/\s+/g, ' ').trim(), 'push')
+  const commit = (next: string) => {
+    typing.current = false
+    onQuery(next.replace(/\s+/g, ' ').trim(), 'push')
+  }
   const toggle = (token: string) => commit(toggleToken(draft, token))
   const pickClient = (actor: string) => commit(pickToken(draft, 'client', actor))
 
@@ -393,8 +401,14 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
                   value={draft}
                   placeholder={'client:Actor-04 vector:tool_hijack -status:404 "system prompt"'}
                   onChange={ev => {
+                    typing.current = true
                     setDraft(ev.target.value)
                     onQuery(ev.target.value, 'replace')
+                  }}
+                  onKeyDown={ev => {
+                    if (ev.key !== 'Enter') return
+                    typing.current = false
+                    if (selected && !ledgerMatches(selected, parseLedgerQuery(draft))) onSelect(null)
                   }}
                 />
                 <button type="button" className={styles.clear} onClick={() => commit('')}>
