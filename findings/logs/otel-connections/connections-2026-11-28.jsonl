@@ -1,3 +1,6 @@
+{"time":"2026-11-28T14:10:11.096488Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
+{"time":"2026-11-28T14:10:17.205602Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
+{"time":"2026-11-28T14:13:46.043033Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
 {"time":"2026-11-28T14:25:20.860960Z","actor":"actor-32da0d8d75","port":443,"outcome":"no_request","tls_sni":"none"}
 {"time":"2026-11-28T14:30:25.581834Z","actor":"actor-61772fdc5f","port":8080,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-28T14:34:28.772471Z","actor":"actor-ec4b4ef61d","port":3000,"outcome":"no_data","tls_sni":"unknown"}
@@ -211,6 +214,8 @@
 {"time":"2026-11-28T17:50:15.378645Z","actor":"actor-46ae61c229","port":8888,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-28T17:53:19.510712Z","actor":"actor-46ae61c229","port":3000,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-28T17:54:12.712957Z","actor":"actor-37fb0782e2","port":443,"outcome":"not_tls","tls_sni":"unknown"}
+{"time":"2026-11-28T17:58:33.256932Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
+{"time":"2026-11-28T17:58:39.456310Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
 {"time":"2026-11-28T18:11:09.161042Z","actor":"actor-81a2d178a8","port":8000,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-28T18:11:09.704986Z","actor":"actor-81a2d178a8","port":8000,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-28T18:14:20.954781Z","actor":"actor-7f301f0f32","port":8888,"outcome":"no_request","tls_sni":"unknown"}
@@ -255,6 +260,7 @@
 {"time":"2026-11-28T19:53:34.174519Z","actor":"actor-79e30dac17","port":3000,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-11-28T19:53:35.009145Z","actor":"actor-79e30dac17","port":3000,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-11-28T20:11:45.268444Z","actor":"actor-bc1543d009","port":3000,"outcome":"no_data","tls_sni":"unknown"}
+{"time":"2026-11-28T20:13:08.998885Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
 {"time":"2026-11-28T20:16:54.743414Z","actor":"actor-a19e8d6cdb","port":80,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-11-28T20:17:53.598659Z","actor":"actor-ac2d385817","port":3000,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-28T20:19:55.351357Z","actor":"actor-8288322520","port":443,"outcome":"no_request","tls_sni":"none"}

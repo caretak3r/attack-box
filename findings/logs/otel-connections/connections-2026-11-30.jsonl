@@ -978,6 +978,7 @@
 {"time":"2026-11-30T20:02:35.761944Z","actor":"actor-f1f42da207","port":8888,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-11-30T20:02:40.875556Z","actor":"actor-f1f42da207","port":8888,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-11-30T20:07:48.511306Z","actor":"actor-5b82898e79","port":80,"outcome":"no_request","tls_sni":"unknown"}
+{"time":"2026-11-30T20:13:08.808605Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
 {"time":"2026-11-30T20:14:24.237859Z","actor":"actor-edd7356672","port":3000,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-11-30T20:14:25.474933Z","actor":"actor-edd7356672","port":8000,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-11-30T20:14:30.200537Z","actor":"actor-edd7356672","port":8080,"outcome":"no_data","tls_sni":"unknown"}
