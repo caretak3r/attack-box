@@ -153,55 +153,61 @@ def export_http_gateway(archive: Path, own_ips: set, out_dir: Path):
 
 def export_otel_connections(archive: Path, own_ips: set, out_dir: Path):
     out_dir.mkdir(parents=True, exist_ok=True)
-    traces = archive / 'var/lib/attackbox-evidence/public-otel/traces.jsonl'
-    if not traces.exists():
+    # The collector rotates at 64 MB, so a flood moves spans out of traces.jsonl within hours.
+    trace_files = sorted(archive.glob('var/lib/attackbox-evidence/public-otel/traces*.jsonl'))
+    if not trace_files:
         return []
 
     by_day: dict[str, list[str]] = defaultdict(list)
-    with traces.open('rb') as fh:
-        for line in fh:
-            if not line.strip():
-                continue
-            try:
-                doc = json.loads(line)
-            except Exception:
-                continue
-            for rs in doc.get('resourceSpans', []):
-                for ss in rs.get('scopeSpans', []):
-                    for sp in ss.get('spans', []):
-                        if sp.get('name') != 'public.connection':
-                            continue
-                        attrs = {}
-                        for a in sp.get('attributes', []):
-                            k = a.get('key', '')
-                            v = a.get('value', {})
-                            attrs[k] = v.get('stringValue') if 'stringValue' in v else v.get('intValue', '')
-                        peer_str = str(attrs.get('client.address', ''))
-                        try:
-                            ip = ipaddress.ip_address(peer_str)
-                        except ValueError:
-                            continue
-                        if ip in own_ips or not ip.is_global or ip.is_multicast:
-                            continue
-                        ns = int(sp.get('startTimeUnixNano', 0) or 0)
-                        if ns <= 0:
-                            continue
-                        when = dt.datetime.fromtimestamp(ns / 1e9, UTC)
-                        day = when.strftime('%Y-%m-%d')
-                        rec = {
-                            'time': when.isoformat().replace('+00:00', 'Z'),
-                            'actor': anon_peer(str(ip)),
-                            'port': int(attrs.get('server.port', 0) or 0),
-                            'outcome': str(attrs.get('attackbox.connection.outcome', '')),
-                            'tls_sni': scrub(str(attrs.get('attackbox.tls.sni', '') or '')),
-                        }
-                        by_day[day].append(json.dumps(rec, separators=(',', ':'), ensure_ascii=False))
+    for trace_file in trace_files:
+        with trace_file.open('rb') as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                try:
+                    doc = json.loads(line)
+                except Exception:
+                    continue
+                for rs in doc.get('resourceSpans', []):
+                    for ss in rs.get('scopeSpans', []):
+                        for sp in ss.get('spans', []):
+                            if sp.get('name') != 'public.connection':
+                                continue
+                            attrs = {}
+                            for a in sp.get('attributes', []):
+                                k = a.get('key', '')
+                                v = a.get('value', {})
+                                attrs[k] = v.get('stringValue') if 'stringValue' in v else v.get('intValue', '')
+                            peer_str = str(attrs.get('client.address', ''))
+                            try:
+                                ip = ipaddress.ip_address(peer_str)
+                            except ValueError:
+                                continue
+                            if ip in own_ips or not ip.is_global or ip.is_multicast:
+                                continue
+                            ns = int(sp.get('startTimeUnixNano', 0) or 0)
+                            if ns <= 0:
+                                continue
+                            when = dt.datetime.fromtimestamp(ns / 1e9, UTC)
+                            day = when.strftime('%Y-%m-%d')
+                            rec = {
+                                'time': when.isoformat().replace('+00:00', 'Z'),
+                                'actor': anon_peer(str(ip)),
+                                'port': int(attrs.get('server.port', 0) or 0),
+                                'outcome': str(attrs.get('attackbox.connection.outcome', '')),
+                                'tls_sni': scrub(str(attrs.get('attackbox.tls.sni', '') or '')),
+                            }
+                            by_day[day].append(json.dumps(rec, separators=(',', ':'), ensure_ascii=False))
 
     manifest = []
     for day in sorted(by_day):
         lines = by_day[day]
         p = out_dir / f'connections-{day}.jsonl'
-        p.write_text('\n'.join(lines) + '\n')
+        # Spans age out of the VPS; never replace a fuller day file with a partial one.
+        if p.exists() and len(p.read_bytes().splitlines()) > len(lines):
+            lines = p.read_text().splitlines()
+        else:
+            p.write_text('\n'.join(lines) + '\n')
         manifest.append((f'otel-connections/connections-{day}.jsonl', f'Pre-HTTP TCP/TLS connection spans ({day} UTC)', len(lines), p.stat().st_size))
     return manifest
 
