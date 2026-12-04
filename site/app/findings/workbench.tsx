@@ -226,6 +226,11 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
   const [shown, setShown] = useState(PAGE)
   const [showAllTalkers, setShowAllTalkers] = useState(false)
   const [landOpen, setLandOpen] = useState(false)
+  const landRef = useRef<HTMLDialogElement | null>(null)
+  const openLand = () => {
+    setLandOpen(true)
+    landRef.current?.showModal()
+  }
   const [tab, setTab] = useState<Tab>('payload')
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -442,12 +447,29 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
             </div>
           </Panel>
 
-          <details className={styles.land} onToggle={ev => setLandOpen(ev.currentTarget.open)}>
-            <summary>
-              Threat landscape · 3D<span className={styles.meta}>{landOpen ? 'click a building to filter' : 'collapsed by default'}</span>
-            </summary>
+          <button type="button" className={styles.land} onClick={openLand} aria-haspopup="dialog">
+            Threat landscape · 3D<span className={styles.meta}>opens full screen</span>
+          </button>
+          {/* Keys stop here so j, k and Esc in the 3D view never move or clear the log selection. */}
+          <dialog
+            ref={landRef}
+            className={styles.landDialog}
+            aria-label="Threat landscape 3D"
+            onClose={() => setLandOpen(false)}
+            onKeyDown={ev => ev.stopPropagation()}
+            onClick={ev => ev.target === ev.currentTarget && ev.currentTarget.close()}
+          >
+            <div className={styles.landHead}>
+              Threat landscape · 3D
+              <span className={styles.meta}>
+                {found.length.toLocaleString('en-US')} requests match · click a building to filter
+              </span>
+              <button type="button" className={styles.secondary} onClick={() => landRef.current?.close()}>
+                Close
+              </button>
+            </div>
             {landOpen && <div className={styles.landBody}>{landscape(found)}</div>}
-          </details>
+          </dialog>
 
           <Panel
             className={styles.log}

@@ -247,46 +247,80 @@
   max-height: 240px;
 }
 
-/* Collapsed 3D landscape */
+/* 3D landscape: a launcher row in the column, the view itself in a full-screen modal */
 .land {
-  border: 1px solid var(--ink);
-  background: var(--surface);
-}
-
-.land summary {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 6px 10px;
+  border: 1px solid var(--ink);
   background: var(--surface-2);
+  color: var(--ink);
   font: 10px var(--mono);
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  list-style: none;
+  text-align: left;
   cursor: pointer;
 }
 
-.land summary::-webkit-details-marker {
-  display: none;
-}
-
-.land summary::before {
-  content: '+';
-  width: 12px;
+.land::before {
+  content: '⤢';
   font: 13px var(--mono);
 }
 
-.land[open] summary::before {
-  content: '−';
+.land:hover,
+.land:focus-visible {
+  background: var(--surface);
 }
 
-.land summary .meta {
+.land .meta,
+.landHead .meta {
   letter-spacing: 0.04em;
   text-transform: none;
 }
 
+.landDialog {
+  width: calc(100vw - 32px);
+  max-width: none;
+  height: calc(100dvh - 32px);
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.landDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.landDialog::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+
+.landHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ink);
+  background: var(--surface-2);
+  font: 10px var(--mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.landHead .meta {
+  flex: 1;
+}
+
 .landBody {
-  border-top: 1px solid var(--ink);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 /* Field rail */
