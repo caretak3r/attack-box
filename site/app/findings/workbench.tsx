@@ -22,8 +22,9 @@ type Props = {
   onQuery: (query: string, mode?: 'push' | 'replace') => void
   selectedId: string | null
   onSelect: (id: string | null) => void
-  // Rendered only while the 3D panel is open, so the page loads without WebGL.
-  landscape: (events: TelemetryEvent[]) => ReactNode
+  // Rendered only while the 3D dialog is open, so the page loads without WebGL.
+  // `showLog` closes the dialog and brings the top of the request log into view.
+  landscape: (events: TelemetryEvent[], showLog: () => void) => ReactNode
 }
 
 type Tab = 'request' | 'payload' | 'engagement' | 'client'
@@ -230,6 +231,13 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
   const openLand = () => {
     setLandOpen(true)
     landRef.current?.showModal()
+  }
+  const showLog = () => {
+    landRef.current?.close()
+    requestAnimationFrame(() => {
+      listRef.current?.scrollTo({ top: 0 })
+      listRef.current?.scrollIntoView({ block: 'nearest' })
+    })
   }
   const [tab, setTab] = useState<Tab>('payload')
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -468,7 +476,7 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
                 Close
               </button>
             </div>
-            {landOpen && <div className={styles.landBody}>{landscape(found)}</div>}
+            {landOpen && <div className={styles.landBody}>{landscape(found, showLog)}</div>}
           </dialog>
 
           <Panel
