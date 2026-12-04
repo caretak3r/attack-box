@@ -41,6 +41,8 @@ export type TelemetryEvent = {
   method: string
   route: string
   rawPath: string
+  // Set when the request had a query string. The text itself is never published.
+  hasQuery?: boolean
   vector: VectorId
   status: number
   bytes: number

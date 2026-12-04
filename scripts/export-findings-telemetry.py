@@ -565,6 +565,8 @@ def main():
                 method = (row.get('method', 'GET') or 'GET')[:10]
                 status = int(row.get('status', 0) or 0)
                 raw_path = scrub_text(str(row.get('path', '') or row.get('route', '') or '/'), 300)
+                # Only the presence of a query string is published, never its text.
+                has_query = '?' in str(row.get('target') or row.get('path') or '')
                 route = safe_route(row.get('route', ''), row.get('path', ''))
                 body_str = row.get('body', '') or ''
                 cl = int(row.get('content_length', 0) or 0)
@@ -669,6 +671,7 @@ def main():
                         'method': method,
                         'route': route,
                         'rawPath': raw_path,
+                        'hasQuery': has_query,
                         'vector': vec,
                         'status': status,
                         'bytes': nbytes,
@@ -734,6 +737,7 @@ def main():
             'method': ev['method'],
             'route': ev['route'],
             'rawPath': ev['rawPath'],
+            'hasQuery': ev['hasQuery'],
             'vector': ev['vector'],
             'status': ev['status'],
             'bytes': ev['bytes'],

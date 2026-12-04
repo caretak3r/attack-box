@@ -185,6 +185,7 @@ class EngagementExportTest(unittest.TestCase):
         self.assertNotIn(PRESENTED, exported)
         self.assertNotIn(OUTSIDE, exported)
         self.assertNotIn('synthetic-agent', json.dumps(refs))
+        self.assertTrue(all(event['hasQuery'] is True for event in first['events'] if 'engagement' in event))
 
     def test_entropy_scrubbing_preserves_benign_text(self):
         import runpy
