@@ -23,8 +23,8 @@ type Props = {
   selectedId: string | null
   onSelect: (id: string | null) => void
   // Rendered only while the 3D dialog is open, so the page loads without WebGL.
-  // `showLog` closes the dialog and brings the top of the request log into view.
-  landscape: (events: TelemetryEvent[], showLog: () => void) => ReactNode
+  // `showLog` closes the dialog and shows the request log: the row for `id`, or the newest row.
+  landscape: (events: TelemetryEvent[], showLog: (id?: string) => void) => ReactNode
 }
 
 type Tab = 'request' | 'payload' | 'engagement' | 'client'
@@ -232,11 +232,18 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
     setLandOpen(true)
     landRef.current?.showModal()
   }
-  const showLog = () => {
+  const showLog = (id?: string) => {
     landRef.current?.close()
+    const at = id ? found.findIndex(e => e.id === id) : -1
+    if (at >= shown) setShown(Math.ceil((at + 1) / PAGE) * PAGE)
     requestAnimationFrame(() => {
-      listRef.current?.scrollTo({ top: 0 })
-      listRef.current?.scrollIntoView({ block: 'nearest' })
+      const list = listRef.current
+      const row = id ? list?.querySelector(`[data-id="${id}"]`) : null
+      if (row) row.scrollIntoView({ block: 'center' })
+      else {
+        list?.scrollTo({ top: 0 })
+        list?.scrollIntoView({ block: 'nearest' })
+      }
     })
   }
   const [tab, setTab] = useState<Tab>('payload')
@@ -249,6 +256,11 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
   const tokens = useMemo(() => parseLedgerQuery(deferred), [deferred])
   const found = useMemo(() => newest.filter(e => ledgerMatches(e, tokens)), [newest, tokens])
   useEffect(() => setShown(PAGE), [deferred])
+  // A new filter clears an inspected request it no longer matches. Only a filter change does this,
+  // so a thread step outside the current filter stays open until the next search.
+  useEffect(() => {
+    if (selectedId && !found.some(e => e.id === selectedId)) onSelect(null)
+  }, [found])
 
   const commit = (next: string) => onQuery(next.replace(/\s+/g, ' ').trim(), 'push')
   const toggle = (token: string) => commit(toggleToken(draft, token))

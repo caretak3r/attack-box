@@ -199,7 +199,7 @@ export function FindingsViewer({ days, telemetry }: Props) {
   const maxDailyOutside = Math.max(1, ...telemetry.daily.map(d => d.outside))
   const totals = telemetry.totals
 
-  const landscape = (found: TelemetryEvent[], showLog: () => void) => (
+  const landscape = (found: TelemetryEvent[], showLog: (id?: string) => void) => (
     <ThreatLandscape3D
       events={found}
       personas={telemetry.personas}
@@ -211,7 +211,10 @@ export function FindingsViewer({ days, telemetry }: Props) {
       selectedActor={focusedActor}
       activeVector={activeVector}
       activePort={activePort}
-      onSelectEvent={ev => select(ev?.id ?? null)}
+      onSelectEvent={ev => {
+        select(ev?.id ?? null)
+        if (ev) showLog(ev.id)
+      }}
       onSelectPortVector={(port, vec) => {
         const same = activePort === port && activeVector === vec
         changeQuery(withField(withField(query, 'port', same ? null : String(port)), 'vector', same ? null : vec))
