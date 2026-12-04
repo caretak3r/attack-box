@@ -15,7 +15,8 @@ type Props = {
   events: TelemetryEvent[]
   personas: TelemetryPersona[]
   vectors: TelemetryVector[]
-  matrix: MatrixCell[]
+  /** Exact port × vector totals. Omit it to count the buildings from `events` instead. */
+  matrix?: MatrixCell[]
   days: string[]
   selectedDay: string | null
   selectedEventId: string | null
@@ -114,7 +115,7 @@ export function ThreatLandscape3D({
   events,
   personas,
   vectors,
-  matrix,
+  matrix: exactMatrix,
   days,
   selectedDay,
   selectedEventId,
@@ -126,6 +127,19 @@ export function ThreatLandscape3D({
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
+
+  const sampled = !exactMatrix
+  const matrix = useMemo(() => {
+    if (exactMatrix) return exactMatrix
+    const cells = new Map<string, MatrixCell>()
+    for (const ev of events) {
+      const key = `${ev.port}|${ev.vector}`
+      const cell = cells.get(key)
+      if (cell) cell.count++
+      else cells.set(key, { port: ev.port, vector: ev.vector, count: 1 })
+    }
+    return [...cells.values()]
+  }, [exactMatrix, events])
 
   const [mode, setMode] = useState<ViewMode>('city')
   const [autoOrbit, setAutoOrbit] = useState(false)
@@ -683,7 +697,7 @@ export function ThreatLandscape3D({
         x: found.x,
         y: found.y,
         title: `:${found.hit.port} ${pName} × ${VECTOR_COLORS[found.hit.vector].short}`,
-        subtitle: `${(found.hit.count ?? 0).toLocaleString('en-US')} requests${selectedDay ? ` on ${selectedDay}` : ''}`,
+        subtitle: `${(found.hit.count ?? 0).toLocaleString('en-US')} ${sampled ? 'matching published requests' : 'requests'}${selectedDay ? ` on ${selectedDay}` : ''}`,
         detail: 'Click building to filter request logs & inspect raw payloads below',
       })
     }
@@ -783,7 +797,7 @@ export function ThreatLandscape3D({
           <span>
             {selectedDay ? `${selectedDay} UTC` : `ALL ${days.length} DAYS`} ·{' '}
             {mode === 'city'
-              ? `${matrix.filter(m => aiVectors.some(v => v.id === m.vector)).length} BUILDINGS`
+              ? `${matrix.filter(m => aiVectors.some(v => v.id === m.vector)).length} BUILDINGS · ${sampled ? 'MATCHING PUBLISHED REQUESTS' : 'ALL OUTSIDE REQUESTS'}`
               : `${plottedEvents.length} / ${events.length} EVENTS`}
           </span>
         </div>

@@ -174,7 +174,12 @@ export function FindingsViewer({ days, telemetry }: Props) {
   const clientToken = singleValue(tokens, 'client')
   const focusedActor = clientToken ? events.find(e => e.actor.toLowerCase() === clientToken)?.actor ?? null : null
 
-  const activeMatrix = (selectedDay && telemetry.matrixByDay?.[selectedDay]) || telemetry.matrix
+  // The exported matrix counts every outside request but splits only by day, port and vector.
+  // For any other search the 3D view counts the matching published requests instead.
+  const matrixExact = tokens.every(t =>
+    t.neg ? false : t.field === 'day' ? !!selectedDay : t.field === 'port' ? activePort !== null : t.field === 'vector' && activeVector !== 'all',
+  )
+  const activeMatrix = matrixExact ? (selectedDay && telemetry.matrixByDay?.[selectedDay]) || telemetry.matrix : undefined
 
   // Per-day or all-day vector counts for the taxonomy cards
   const vectorCountsForSelection = useMemo(() => {
