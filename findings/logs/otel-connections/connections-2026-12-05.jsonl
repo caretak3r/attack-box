@@ -1058,6 +1058,7 @@
 {"time":"2026-12-05T19:58:55.553210Z","actor":"actor-7a56fe06e2","port":8888,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-12-05T19:59:03.635661Z","actor":"actor-7a56fe06e2","port":8888,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-12-05T20:02:42.199570Z","actor":"actor-32da0d8d75","port":443,"outcome":"no_request","tls_sni":"none"}
+{"time":"2026-12-05T20:13:08.858769Z","actor":"actor-0279d193e1","port":443,"outcome":"no_request","tls_sni":"match"}
 {"time":"2026-12-05T20:14:14.087061Z","actor":"actor-d0ca93ef43","port":8888,"outcome":"no_request","tls_sni":"unknown"}
 {"time":"2026-12-05T20:14:16.678840Z","actor":"actor-4bcd090ac0","port":4000,"outcome":"no_data","tls_sni":"unknown"}
 {"time":"2026-12-05T20:14:37.913107Z","actor":"actor-f2dd05eedd","port":443,"outcome":"no_request","tls_sni":"none"}
