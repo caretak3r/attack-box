@@ -19,6 +19,7 @@ import hashlib
 import ipaddress
 import json
 import re
+import runpy
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -48,15 +49,8 @@ OMITTED_REPEATS = 0
 SENSITIVE_HEADERS = {'authorization', 'x-api-key', 'cookie', 'set-cookie', 'proxy-authorization', 'x-auth-token'}
 
 IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
-SECRET_PATTERNS = [
-    re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----', re.I),
-    re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----', re.I),
-    re.compile(r'sk-[a-zA-Z0-9_-]{16,}'),
-    re.compile(r'AIza[0-9A-Za-z\-_]{20,}'),
-    re.compile(r'ghp_[a-zA-Z0-9]{20,}'),
-    re.compile(r'AKIA[0-9A-Z]{16}'),
-    re.compile(r'Bearer\s+[A-Za-z0-9._\-]{12,}', re.I),
-]
+# One scrubber for every public export, so a new redaction rule cannot miss a file.
+_scrub_text = runpy.run_path(str(Path(__file__).with_name('export-findings-telemetry.py')))['scrub_text']
 
 SALT = hashlib.sha256(b'attackbox-public-telemetry-v1').digest()
 _PEER_CACHE: dict[str, str] = {}
@@ -71,12 +65,7 @@ def anon_peer(ip_str: str) -> str:
 
 
 def scrub(text: str) -> str:
-    if not text:
-        return ''
-    out = IPV4_RE.sub(lambda m: m.group(0) if m.group(0) in ('127.0.0.1', '0.0.0.0') else '[redacted-ip]', text)
-    for pat in SECRET_PATTERNS:
-        out = pat.sub('[redacted-secret]', out)
-    return out
+    return _scrub_text(text, max_len=sys.maxsize)
 
 
 def scrub_headers(row: dict) -> dict:

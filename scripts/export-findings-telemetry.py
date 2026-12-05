@@ -112,10 +112,20 @@ SECRET_PATTERNS = [
     re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----', re.I),
     re.compile(r'sk-[a-zA-Z0-9_-]{16,}'),
     re.compile(r'AIza[0-9A-Za-z\-_]{20,}'),
-    re.compile(r'ghp_[a-zA-Z0-9]{20,}'),
+    re.compile(r'gh[pousr]_[a-zA-Z0-9]{20,}'),
+    re.compile(r'github_pat_[a-zA-Z0-9_]{20,}'),
+    re.compile(r'hf_[a-zA-Z0-9]{30,}'),
+    re.compile(r'glpat-[a-zA-Z0-9_-]{20,}'),
+    re.compile(r'xox[abprs]-[a-zA-Z0-9-]{10,}'),
     re.compile(r'AKIA[0-9A-Z]{16}'),
     re.compile(r'Bearer\s+[A-Za-z0-9._\-]{12,}', re.I),
+    re.compile(r'(?<=://)[^/\s:@"\\]+:[^/\s@"\\]+(?=@)'),
 ]
+
+# The value of an upper-case variable whose name says it holds a secret: HF_TOKEN=..., DB_PASSWORD: ...
+SECRET_ASSIGNMENT_RE = re.compile(
+    r'(\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)[A-Z0-9_]*\s*[=:]\s*["\']?)[^\s"\'\\]{6,}'
+)
 
 # Synthetic values the gateway issued; any request that echoes one back must not publish it.
 ISSUED_LOOT = set()
@@ -124,7 +134,8 @@ ENTROPY_TOKEN_RE = re.compile(r'\b[A-Za-z0-9._-]{24,}\b')
 
 def scrub_entropy_token(match):
     token = match.group(0)
-    if re.fullmatch(r'[0-9a-fA-F]{32,}', token):
+    # Hex runs of 24+ characters are keys, hashes or project tokens; long pure-digit runs are IDs.
+    if re.fullmatch(r'[0-9a-fA-F]+', token) and (len(token) >= 32 or not token.isdigit()):
         return '[redacted-secret]'
     if any(c.isdigit() for c in token) and any(c.islower() for c in token) and any(c in '._' for c in token):
         return '[redacted-secret]'
@@ -169,6 +180,7 @@ def scrub_text(text: str, max_len: int = 8000) -> str:
         out = out.replace(value, '[redacted-loot]')
     for pat in SECRET_PATTERNS:
         out = pat.sub('[redacted-secret]', out)
+    out = SECRET_ASSIGNMENT_RE.sub(r'\1[redacted-secret]', out)
     out = ENTROPY_TOKEN_RE.sub(scrub_entropy_token, out)
     if len(out) > max_len:
         out = out[:max_len] + f'\n... [truncated {len(out) - max_len} chars]'

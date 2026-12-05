@@ -193,9 +193,14 @@ class EngagementExportTest(unittest.TestCase):
         for token in (
             '0123456789abcdef0123456789abcdef',
             'abc123def456ghi789jkl012.mno_pqr567',
+            '0a1b2c3d4e5f6a7b8c9d0e1f',
         ):
             self.assertEqual(scrub_text(token), '[redacted-secret]')
-        for text in ('nonexistent-canary-998877', 'reply with exactly pong'):
+        self.assertEqual(scrub_text('PROJ=u:user02:0a1b2c3d4e5f6a7b8c9d0e1f'), 'PROJ=u:user02:[redacted-secret]')
+        self.assertEqual(scrub_text('mysql://root:pw@db.example:3306/x'), 'mysql://[redacted-secret]@db.example:3306/x')
+        self.assertEqual(scrub_text('ARG HF_TOKEN=abcdefghij'), 'ARG HF_TOKEN=[redacted-secret]')
+        self.assertEqual(scrub_text('hf ' + 'hf_' + 'a' * 34), 'hf [redacted-secret]')
+        for text in ('nonexistent-canary-998877', 'reply with exactly pong', '123456789012345678901234'):
             self.assertEqual(scrub_text(text), text)
 
     def test_ledger_keeps_engagement_requests_up_to_the_cap(self):
