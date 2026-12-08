@@ -106,7 +106,8 @@ VECTOR_META = {
 
 SENSITIVE_HEADERS = {'authorization', 'x-api-key', 'cookie', 'set-cookie', 'proxy-authorization', 'x-auth-token'}
 
-IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+# Digit lookarounds, not \b: an address glued to a letter or underscore (pwn_1.2.3.4, %2F1.2.3.4:80) must go too.
+IPV4_RE = re.compile(r'(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)')
 SECRET_PATTERNS = [
     re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----', re.I),
     re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----', re.I),
@@ -237,7 +238,9 @@ RESPONSE_WRITES = {'complete_local_write', 'partial_local_write', 'unknown'}
 PREREQUISITES = {'prerequisite_not_finalized', 'partial_local_write'}
 MAX_ENGAGEMENT_LEDGER_EVENTS = 1000
 # A flood from one client must not grow the page data without limit. Totals are counted before this cap.
-MAX_FLOOD_EVENTS = 200
+# The page ships the whole file, so the cap also covers threat-tagged events; 25 per client, day and vector keeps it near 8 MB.
+MAX_FLOOD_EVENTS = 25
+MAX_BODY_CHARS = 1200
 
 
 def parse_rfc3339(value):
@@ -594,7 +597,7 @@ def main():
                 if body_str:
                     try:
                         b = json.loads(body_str)
-                        pretty_body = scrub_text(json.dumps(b, indent=2, ensure_ascii=False), 6000)
+                        pretty_body = scrub_text(json.dumps(b, indent=2, ensure_ascii=False), MAX_BODY_CHARS)
                         if isinstance(b, dict):
                             if route == '/mcp' or '/mcp' in (row.get('path', '') or '').lower():
                                 mm = b.get('method')
@@ -603,7 +606,7 @@ def main():
                                     mcp_methods[mcp_method] += 1
                             info = extract_prompt_info(b)
                     except Exception:
-                        pretty_body = scrub_text(body_str, 3000)
+                        pretty_body = scrub_text(body_str, MAX_BODY_CHARS)
 
                 vec = classify_request(row, info, mcp_method)
                 is_ai = VECTOR_META[vec]['isAi']
@@ -718,8 +721,6 @@ def main():
     flood = defaultdict(int)
 
     def within_flood_cap(ev):
-        if ev['threatTags']:
-            return True
         flood[(ev['ph'], ev['day'], ev['vector'])] += 1
         return flood[(ev['ph'], ev['day'], ev['vector'])] <= MAX_FLOOD_EVENTS
 

@@ -48,7 +48,7 @@ OMITTED_REPEATS = 0
 
 SENSITIVE_HEADERS = {'authorization', 'x-api-key', 'cookie', 'set-cookie', 'proxy-authorization', 'x-auth-token'}
 
-IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+IPV4_RE = re.compile(r'(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)')
 # One scrubber for every public export, so a new redaction rule cannot miss a file.
 _scrub_text = runpy.run_path(str(Path(__file__).with_name('export-findings-telemetry.py')))['scrub_text']
 

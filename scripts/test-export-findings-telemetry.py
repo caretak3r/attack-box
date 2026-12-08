@@ -203,6 +203,13 @@ class EngagementExportTest(unittest.TestCase):
         for text in ('nonexistent-canary-998877', 'reply with exactly pong', '123456789012345678901234'):
             self.assertEqual(scrub_text(text), text)
 
+    def test_scrub_removes_addresses_glued_to_other_characters(self):
+        import runpy
+        scrub_text = runpy.run_path(str(EXPORTER))['scrub_text']
+        for text in ('curl http://203.0.113.7/pwn_203.0.113.7', 'a%2F%2F203.0.113.7:4000_x', 'v203.0.113.7'):
+            self.assertNotIn('203.0.113.7', scrub_text(text))
+        self.assertEqual(scrub_text('Chrome/120.0.6099.109'), 'Chrome/120.0.6099.109')
+
     def test_ledger_keeps_engagement_requests_up_to_the_cap(self):
         rows = [
             record(1000 + number, 0x1000 + number, 'loot_issued', f'2026-12-02T{number // 3600:02d}:{number % 3600 // 60:02d}:{number % 60:02d}Z',
