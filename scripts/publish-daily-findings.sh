@@ -12,13 +12,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/attackbox-daily.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 git clone --quiet --depth=1 --single-branch --branch main "$origin" "$work/repo"
 cd "$work/repo"
-# Never run new code from a remote checkout with the operator's SSH identity.
-for file in scripts/daily-findings.py scripts/export-findings-telemetry.py scripts/export-service-logs.py scripts/render-findings-readme.py scripts/scan-secrets.sh .githooks/pre-commit .githooks/pre-push; do
-  if [[ ! -f "$file" || -L "$file" ]] || ! cmp -s "$trusted/$file" "$file"; then
-    echo "Publisher code changed: review and reinstall $file" >&2
-    exit 1
-  fi
-done
+# Never run new code from a remote checkout with the operator's SSH identity. Changed files install
+# only when HEAD is signed by FINDINGS_SIGNER_FPR; otherwise the run stops until someone reinstalls them.
+source "$trusted/scripts/trusted-sync.sh"
+sync_trusted_code "$trusted" scripts/daily-findings.py scripts/export-findings-telemetry.py scripts/export-service-logs.py scripts/render-findings-readme.py scripts/scan-secrets.sh .githooks/pre-commit .githooks/pre-push
 git config core.hooksPath "$trusted/.githooks"
 git config commit.gpgsign true
 # The VPS retains seven UTC dates, including today. Close missed days oldest first.
