@@ -237,6 +237,7 @@ ENGAGEMENT_EVENTS = {'loot_issued', 'credential_presented'}
 RESPONSE_WRITES = {'complete_local_write', 'partial_local_write', 'unknown'}
 PREREQUISITES = {'prerequisite_not_finalized', 'partial_local_write'}
 MAX_ENGAGEMENT_LEDGER_EVENTS = 1000
+MAX_RELAY_LEDGER_EVENTS = 100  # one relay key would fill the engagement ledger by itself
 # A flood from one client must not grow the page data without limit. Totals are counted before this cap.
 # The page ships the whole file, so the cap also covers threat-tagged events; 25 per client, day and vector keeps it near 8 MB.
 MAX_FLOOD_EVENTS = 25
@@ -316,6 +317,26 @@ def sanitize_engagement_observation(row, observation, when):
             return None
         event['peer_change'] = observation['peer_change']
     return engagement_id, event, state == 'state_limited'
+
+
+# An address that asks for inference this often with keys issued to other addresses relays them for its own users.
+# Toolkits seen so far sent at most 44 such requests; the relays sent 317 to 17,879.
+RELAY_MIN_REQUESTS = 100
+INFERENCE_ROUTE_RE = re.compile(r'(?:completions|embeddings|/messages|/responses|/api/chat|/api/generate)$')
+
+
+def relay_presentation(row) -> bool:
+    """True when the request asks for inference with an issued credential from another address than its issuer's."""
+    observations = row.get('engagements')
+    return bool(INFERENCE_ROUTE_RE.search(str(row.get('route') or ''))) and isinstance(observations, list) and any(
+        isinstance(o, dict) and o.get('event') == 'credential_presented' and o.get('peer_change') is True
+        for o in observations
+    )
+
+
+def relay_addresses(counts: Counter) -> set:
+    """The addresses whose relay_presentation count makes them relays."""
+    return {ip for ip, n in counts.items() if n >= RELAY_MIN_REQUESTS}
 
 
 def extract_prompt_info(body_obj: dict):
@@ -445,6 +466,7 @@ def main():
     args = parser.parse_args()
 
     own_ips = {ipaddress.ip_address(x) for x in args.own}
+    relay_counts = Counter()
     if not own_ips:
         sys.exit('Pass --own <operator_ip> --own <host_ip> to exclude own traffic.')
 
@@ -464,6 +486,8 @@ def main():
                     ip = ipaddress.ip_address(row.get('peer', ''))
                 except ValueError:
                     continue
+                if relay_presentation(row):
+                    relay_counts[ip] += 1
                 ua = str(row.get('user_agent', '') or '')
                 hdrs = row.get('headers') or {}
                 if isinstance(hdrs, dict):
@@ -473,6 +497,8 @@ def main():
                 body = str(row.get('body', '') or '')
                 if 'attackbox-deploy-test' in ua.lower() or 'attackbox-operator-acceptance' in ua.lower() or 'operator/check' in body.lower():
                     own_ips.add(ip)
+
+    relay_ips = relay_addresses(relay_counts)
 
     host_sec = load_host_security_totals()
     salt = hashlib.sha256(b'attackbox-public-telemetry-v1').digest()
@@ -607,9 +633,12 @@ def main():
                             info = extract_prompt_info(b)
                     except Exception:
                         pretty_body = scrub_text(body_str, MAX_BODY_CHARS)
-
                 vec = classify_request(row, info, mcp_method)
                 is_ai = VECTOR_META[vec]['isAi']
+                relay = ip in relay_ips
+                if relay:
+                    # Relay users are third parties: publish what they asked for, not what they wrote.
+                    info['toolNames'], info['promptPreview'], info['signature'], pretty_body = [], '', None, ''
 
                 total_outside += 1
                 total_bytes += nbytes
@@ -674,7 +703,7 @@ def main():
                 if ps['lastSeen'] is None or iso > ps['lastSeen']:
                     ps['lastSeen'] = iso
 
-                threat_tags = detect_threat_tags(route, raw_path, body_str, status)
+                threat_tags = detect_threat_tags(route, raw_path, '' if relay else body_str, status)
                 if is_ai or threat_tags or engagement_ref:
                     candidate_events.append({
                         'ts': when.timestamp(),
@@ -702,6 +731,7 @@ def main():
                         'headers': scrub_headers(row),
                         'body': pretty_body,
                         'engagement': engagement_ref,
+                        'relay': relay,
                     })
 
     ranked_peers = sorted(
@@ -716,7 +746,8 @@ def main():
         return bool(ev['threatTags'] or ev['body'] or ev['status'] == 413 or ev['vector'] in ('tool_hijack', 'mcp_probe', 'openwebui_rce', 'canary_fingerprint'))
 
     # Requests that issued or presented synthetic loot stay in the ledger, newest first by cap, so a thread is readable.
-    engaged = [ev for ev in candidate_events if ev['engagement']][-MAX_ENGAGEMENT_LEDGER_EVENTS:]
+    engaged = [ev for ev in candidate_events if ev['engagement'] and not ev['relay']][-MAX_ENGAGEMENT_LEDGER_EVENTS:]
+    engaged += [ev for ev in candidate_events if ev['engagement'] and ev['relay']][-MAX_RELAY_LEDGER_EVENTS:]
     kept = {id(ev) for ev in engaged}
     flood = defaultdict(int)
 
@@ -766,6 +797,7 @@ def main():
             'headers': ev['headers'],
             'body': ev['body'],
             **({'engagement': ev['engagement']} if ev['engagement'] else {}),
+            **({'relay': True} if ev['relay'] else {}),
         })
 
     campaigns = []

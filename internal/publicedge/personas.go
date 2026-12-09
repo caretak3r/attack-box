@@ -32,6 +32,7 @@ type gatewayPersona struct {
 	notAllowed http.HandlerFunc            // answer to a wrong method on a route family; nil keeps the gateway's 405
 	needKey    bool                        // a route family answers 401 until the client sends any credential
 	noKey      http.HandlerFunc            // that 401 answer; nil keeps the gateway's
+	badKey     http.HandlerFunc            // the 401 answer to a key that is used up; nil keeps the gateway's
 	local      bool                        // a local model server: it lists and serves no hosted API names
 	owner      string                      // owned_by of its /v1/models entries; "" keeps the gateway's owners
 	pipes      bool                        // Open WebUI: a chat names a stored pipe function by its id
@@ -64,6 +65,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 		"/health": gatewayFixed(200, gatewayJSONUTF8, `{"status":"ok"}`),
 	}},
 	3000: {server: "uvicorn", needKey: true, pipes: true, noKey: gatewayFixed(401, gatewayJSON, `{"detail":"Not authenticated"}`), // Open WebUI
+		badKey:   gatewayFixed(401, gatewayJSON, `{"detail":"Your session has expired or the token is invalid. Please sign in again."}`),
 		notFound: gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`),
 		paths: map[string]http.HandlerFunc{
 			"/":            gatewayFixed(200, gatewayHTML, gatewayOpenWebUIPage),
@@ -95,6 +97,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 		})},
 	4000: {server: "uvicorn", needKey: true, // LiteLLM proxy
 		noKey:    gatewayFixed(401, gatewayJSON, `{"error":{"message":"Authentication Error, No api key passed in.","type":"auth_error","param":"None","code":"401"}}`),
+		badKey:   gatewayFixed(401, gatewayJSON, "{\"error\":{\"message\":\"Authentication Error, Invalid proxy server token passed. Unable to find token in cache or `LiteLLM_VerificationTokenTable`\",\"type\":\"auth_error\",\"param\":\"None\",\"code\":\"401\"}}"),
 		notFound: gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`),
 		paths: map[string]http.HandlerFunc{
 			"/":                  gatewayFixed(200, gatewayHTML, gatewayLiteLLMPage),

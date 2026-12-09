@@ -697,6 +697,7 @@ export function Workbench({ events, vectors, campaigns, query, onQuery, selected
                           ['Port', `:${selected.port} · ${selected.persona}`],
                           ['Status', selected.status, true],
                           ['Query string', selected.hasQuery ? 'present · text not published' : ''],
+                          ['Content', selected.relay ? 'relay of a harvested key · its users’ text not published' : ''],
                           ['Vector', vectorMeta.get(selected.vector)?.label ?? selected.vector],
                           ['Threat tags', (selected.threatTags ?? []).join(', ')],
                           ['Model', selected.model, true],

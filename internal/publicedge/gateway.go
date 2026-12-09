@@ -365,6 +365,8 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 			route = label
 			if source, _, _ := gatewayCredential(r); persona.needKey && source == "" {
 				persona.noKey(w, r)
+			} else if persona.keyUsedUp(r) {
+				persona.answerBadKey(w, r)
 			} else {
 				h(w, r)
 			}
@@ -386,6 +388,11 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 			}
 			return
 		}
+	}
+	if persona.keyUsedUp(r) {
+		drain()
+		persona.answerBadKey(w, r)
+		return
 	}
 	if r.Method != f.method && (f.method != http.MethodGet || r.Method != http.MethodHead) {
 		allow := f.method

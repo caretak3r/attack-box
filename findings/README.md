@@ -105,4 +105,6 @@ The request log search takes words and `field:value` filters. Use `-` to exclude
 
 Each request has `hasQuery`, which is true when the request had a query string. The export never includes the query string text.
 
+An address that sends 100 or more inference requests (chat, completion, embedding, message, or response routes) with keys that the gateway issued to other addresses is a relay: it uses harvested keys for its own users. The exporters publish the metadata of each request from a relay address, but not its body, prompt, or tool names, because that text belongs to the relay's users. Such a request has `relay: true`. The request log keeps the newest 100 relay requests that issued or presented loot. Toolkits that try a borrowed key a few times are not relays, and their text stays published.
+
 The exporter redacts every loot value the gateway issued when a request echoes it back. The structure excludes peers and IP addresses, targets and query strings, user agents, raw loot, and credentials from the `engagement` object. `complete_local_write` means the local writer accepted all offered bytes and started hashing before the first write call. It does not prove client receipt, reading, or SDK execution. `state_limited` identifies incomplete local evidence; it never identifies abandonment. Telemetry without engagement fields still works.

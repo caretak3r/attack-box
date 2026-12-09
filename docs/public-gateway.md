@@ -69,6 +69,7 @@ The container healthcheck connects from loopback. The service does not trace it 
 
 Each answer that generates a fake secret records it in the capture field `loot`. The gateway keeps per-client state only in memory. Each client's fake secrets stay fixed until the gateway process stops. The fake secrets are not valid anywhere. The span stores only the main fake key in `attackbox.canary.key`.
 
+The ports that need a key (443, 3000, and 4000) accept any key. To stop a relay from serving its users with one key without limit, the gateway counts the requests that send each key. After 500 requests with one key, the gateway answers each further request with that key as the product answers a key that it does not accept: HTTP 401 with the product's error text. The capture still records each request. The counts stay in memory, so a restart starts each count again. Local model ports (1234, 8000, 8080, and 11434) ignore keys, as the real servers do.
 
 ## Route families
 

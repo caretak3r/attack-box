@@ -49,8 +49,9 @@ OMITTED_REPEATS = 0
 SENSITIVE_HEADERS = {'authorization', 'x-api-key', 'cookie', 'set-cookie', 'proxy-authorization', 'x-auth-token'}
 
 IPV4_RE = re.compile(r'(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)')
-# One scrubber for every public export, so a new redaction rule cannot miss a file.
-_scrub_text = runpy.run_path(str(Path(__file__).with_name('export-findings-telemetry.py')))['scrub_text']
+# One scrubber and one relay rule for every public export, so a new rule cannot miss a file.
+_telemetry = runpy.run_path(str(Path(__file__).with_name('export-findings-telemetry.py')))
+_scrub_text, relay_presentation, relay_addresses = (_telemetry[k] for k in ('scrub_text', 'relay_presentation', 'relay_addresses'))
 
 SALT = hashlib.sha256(b'attackbox-public-telemetry-v1').digest()
 _PEER_CACHE: dict[str, str] = {}
@@ -95,8 +96,20 @@ def export_http_gateway(archive: Path, own_ips: set, out_dir: Path):
     global OMITTED_REPEATS
     buckets: dict[int, list[str]] = defaultdict(list)
     seen: Counter = Counter()
+    files = sorted(req_dir.glob('capture-*.jsonl'))
+    relay_counts = Counter()
+    for f in files:
+        with f.open('rb') as fh:
+            for line in fh:
+                row = json.loads(line)
+                if relay_presentation(row):
+                    try:
+                        relay_counts[ipaddress.ip_address(row.get('peer', ''))] += 1
+                    except ValueError:
+                        pass
+    relay_ips = relay_addresses(relay_counts)
 
-    for f in sorted(req_dir.glob('capture-*.jsonl')):
+    for f in files:
         with f.open('rb') as fh:
             for line in fh:
                 row = json.loads(line)
@@ -127,7 +140,7 @@ def export_http_gateway(archive: Path, own_ips: set, out_dir: Path):
                     'content_length': int(row.get('content_length', 0) or 0),
                     'headers': scrub_headers(row),
                 }
-                if body:
+                if body and ip not in relay_ips:  # a relay's bodies are its users' text
                     rec['body'] = scrub(body)
                 buckets[port].append(json.dumps(rec, separators=(',', ':'), ensure_ascii=False))
 

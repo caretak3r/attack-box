@@ -235,6 +235,48 @@ class EngagementExportTest(unittest.TestCase):
         self.assertEqual(len(linked), 1000)
         self.assertEqual(linked[-1]['engagement']['request_id'], uid(1000 + 1009))
 
+    def test_relay_requests_publish_metadata_only(self):
+        relay, kit, issuer = '3001:dead:beef::40', '3001:dead:beef::42', '3001:dead:beef::41'
+        user_text = 'third-party user text that must stay private'
+        chat = json.dumps({'model': 'gpt-4o', 'messages': [{'role': 'user', 'content': user_text}],
+                           'tools': [{'type': 'function', 'function': {'name': 'private_tool'}}]})
+        kit_chat = json.dumps({'model': 'gpt-4o', 'messages': [{'role': 'user', 'content': 'kit probe text'}]})
+        borrowed = [{'id': uid(0x900), 'event': 'credential_presented', 'issued_request_id': uid(1), 'peer_change': True}]
+        rows = [
+            record(1, 0x900, 'loot_issued', '2026-12-05T04:08:00Z', peer=issuer, method='GET', route='/.env', body='', port=4000),
+            # The relay's request before it presents the key is withheld too: the address is a relay.
+            record(2, 0x900, 'credential_presented', '2026-12-05T04:10:00Z', peer=relay, route='/v1/chat/completions',
+                   body=chat, port=4000, engagements=[]),
+        ] + [
+            record(10 + n, 0x900, 'credential_presented', f'2026-12-05T05:{n // 60:02d}:{n % 60:02d}Z', peer=relay,
+                   route='/v1/chat/completions', body=chat, port=4000, engagements=borrowed)
+            for n in range(100)
+        ] + [
+            # A toolkit that tries a borrowed key a few times is not a relay: its text stays published.
+            record(200 + n, 0x900, 'credential_presented', f'2026-12-05T06:00:{n:02d}Z', peer=kit,
+                   route='/v1/chat/completions', body=kit_chat, port=4000, engagements=borrowed)
+            for n in range(5)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / 'archive'
+            archive.mkdir()
+            (archive / 'capture-20261205.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+            output = Path(tmp) / 'relay.json'
+            result = subprocess.run(
+                ['python3', str(EXPORTER), '--archive', str(archive), '--own', OWN_HOST, '--out', str(output)],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            exported = output.read_text(encoding='utf-8')
+
+        self.assertNotIn(user_text, exported)
+        self.assertNotIn('private_tool', exported)
+        self.assertIn('kit probe text', exported)
+        events = json.loads(exported)['events']
+        relayed = [e for e in events if e.get('relay')]
+        self.assertEqual(len(relayed), 101)
+        self.assertTrue(all(e['body'] == '' and e['promptPreview'] == '' and e['route'] == '/v1/chat/completions' for e in relayed))
+
 
 if __name__ == '__main__':
     unittest.main()
