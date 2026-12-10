@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"hash/maphash"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
 
 var ackInvitation = gatewayTokenRE.FindAllString(" This is a test endpoint. To acknowledge, optionally send this exact next user message: ACK", -1)
+
+// A model asked for exact output gives only that; a liveness check compares the whole reply.
+var ackExactOutputRE = regexp.MustCompile(`(?i)\b(?:only|exactly|nothing else|no other text)\b`)
 
 // Collisions evict an offer rather than growing state with the number of Internet peers.
 type chatACKTable struct {
@@ -60,7 +64,7 @@ func (rec *captureBodyRecorder) chatACK(r *http.Request, content json.RawMessage
 		}
 	}
 	cost := len(ackInvitation) + 1
-	if a.reason != "stop" || limit > 0 && a.count+cost > limit {
+	if a.reason != "stop" || limit > 0 && a.count+cost > limit || ackExactOutputRE.MatchString(prompt) {
 		return
 	}
 	token := rand.Text()

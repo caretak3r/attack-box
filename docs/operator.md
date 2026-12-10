@@ -10,7 +10,7 @@ Service ecosystem and monitoring: `/Users/rohit/attack-box/docs/service-ecosyste
 
 ### Count replies to the public chat challenge
 
-With local request capture enabled, the public gateway can add an optional ACK invitation to an OpenAI, Ollama, or Anthropic chat reply. It keeps the normal answer and omits the invitation if the complete text does not fit the token limit. The invitation asks only for a random token in the next user message to the same endpoint.
+With local request capture enabled, the public gateway can add an optional ACK invitation to an OpenAI, Ollama, or Anthropic chat reply. It keeps the normal answer and omits the invitation if the complete text does not fit the token limit. It also omits the invitation when the prompt asks for exact output (it contains "only", "exactly", "nothing else", or "no other text"), because a liveness check compares the whole reply. The invitation asks only for a random token in the next user message to the same endpoint.
 
 The local JSONL field `chat_ack` has two values:
 

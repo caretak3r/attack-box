@@ -88,6 +88,9 @@ func TestPublicChatACK(t *testing.T) {
 			if challenge.MatchString(post(peer, user, 1, "")) {
 				t.Fatal("invitation exceeded output budget")
 			}
+			if challenge.MatchString(post(peer, `[{"role":"user","content":"What is 483*927+1145? Answer with only the final number."}]`, 100, "")) {
+				t.Fatal("invitation appended to an exact-output reply")
+			}
 			stream = true
 			post(peer, msg(offer()), 1, "matched")
 		})
