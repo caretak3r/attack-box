@@ -95,6 +95,18 @@ func TestLiteLLMChain(t *testing.T) {
 	if fieldResp["field_name"] != "pass_through_endpoints" {
 		t.Errorf("config/field/info: field_name=%v", fieldResp["field_name"])
 	}
+	peer := httptest.NewRequest("GET", "/", nil)
+	peer.RemoteAddr = "192.0.2.1:12345"
+	for field, env := range map[string]string{"master_key": "LITELLM_MASTER_KEY", "database_url": "DATABASE_URL"} {
+		want, _ := gatewayEnvSecret(peer, env)
+		rec = do(4000, "GET", "/config/field/info?field_name="+field, "")
+		if rec.Code != 200 || rec.Body.String() != `{"field_name":"`+field+`","field_value":"`+want+`"}` {
+			t.Errorf("config/field/info %s: %d %s, want the peer's %s", field, rec.Code, rec.Body.String(), env)
+		}
+	}
+	if rec = do(4000, "GET", "/config/field/info?field_name=alerting", ""); rec.Code != 400 || !strings.Contains(rec.Body.String(), "not in DB") {
+		t.Errorf("config/field/info alerting: %d %s", rec.Code, rec.Body.String())
+	}
 
 	// Step 5: GET /__aipx_env_echo (httpbin.org)
 	rec = do(4000, "GET", "/__aipx_env_echo", "")

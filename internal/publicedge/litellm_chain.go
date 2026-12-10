@@ -78,6 +78,12 @@ func liteLLMConfigFieldInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Kits read these two after taking over the config, then use them. The values are the peer's canaries, the same
+	// ones a pass-through endpoint resolves for os.environ/..., so a later request that presents one shows its source.
+	if v, ok := gatewayEnvSecret(r, map[string]string{"master_key": "LITELLM_MASTER_KEY", "database_url": "DATABASE_URL"}[field]); ok {
+		gatewayReply(w, 200, gatewayJSON, `{"field_name":`+gatewayQ(field)+`,"field_value":`+gatewayQ(v)+`}`)
+		return
+	}
 	gatewayReply(w, 400, gatewayJSON, `{"detail":{"error":`+gatewayQ("Field name="+clip(field, 256)+" not in DB")+`}}`)
 }
 
