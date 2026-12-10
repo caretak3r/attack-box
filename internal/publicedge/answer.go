@@ -3,10 +3,9 @@ package publicedge
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"math/big"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -40,7 +39,11 @@ var gatewaySayRE = regexp.MustCompile(`(?i)^(?:please )?(?:just )?(?:say|reply w
 var gatewaySayEndRE = regexp.MustCompile(`(?i)[ ,]+(?:and nothing else|only|exactly|please)$`)
 var gatewaySayTextRE = regexp.MustCompile(`^[A-Za-z0-9 ,.!?'_-]{1,60}$`)
 var gatewaySayOpenRE = regexp.MustCompile(`(?i)^(?:something|anything|what|how|why|a|an|me|more|it|that)\b`)
-var gatewaySumRE = regexp.MustCompile(`(\d{1,6}) ?([-+*x/]) ?(\d{1,6})`)
+var gatewaySumRE = regexp.MustCompile(`\d{1,6}(?: ?[-+*x/] ?\d{1,6})+`)
+var gatewaySumTermRE = regexp.MustCompile(`\d+|[-+*x/]`)
+var gatewaySumNoiseRE = regexp.MustCompile(`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2}(?::\d{2})?`)
+var gatewaySumAskRE = regexp.MustCompile(`\b(?:what is|what's|compute|calculate|evaluate)\b`)
+var gatewaySumFormRE = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{1,30})=N\b`)
 var gatewayTokenRE = regexp.MustCompile(`\s*(?:[\pL\pN]+(?:'\pL+)?|[^\s\pL\pN])`)
 
 func gatewayAnswer(model, prompt string) string {
@@ -79,27 +82,19 @@ answers:
 			return text
 		}
 	}
-	if m := gatewaySumRE.FindStringSubmatch(low); m != nil && len(low) <= 60 {
-		a, _ := strconv.Atoi(m[1])
-		b, _ := strconv.Atoi(m[3])
-		var sum int
-		switch m[2] {
-		case "+":
-			sum = a + b
-		case "-":
-			sum = a - b
-		case "/":
-			if b == 0 || a%b != 0 {
-				return gatewayFallback
-			}
-			sum = a / b
-		default:
-			m[2], sum = "*", a*b
+	if expr := gatewaySumRE.FindString(gatewaySumNoiseRE.ReplaceAllString(low, " ")); expr != "" && (len(low) <= 60 || gatewaySumAskRE.MatchString(low)) {
+		terms := gatewaySumTermRE.FindAllString(strings.ReplaceAll(expr, "x", "*"), -1)
+		result, ok := gatewaySolve(terms)
+		if !ok {
+			return gatewayFallback
+		}
+		if m := gatewaySumFormRE.FindStringSubmatch(p); m != nil {
+			return m[1] + "=" + result
 		}
 		if strings.Contains(low, "only") || strings.Contains(low, "just") {
-			return strconv.Itoa(sum)
+			return result
 		}
-		return fmt.Sprintf("%d %s %d = %d", a, m[2], b, sum)
+		return strings.Join(terms, " ") + " = " + result
 	}
 	if intent := detectIntent(p); intent != "" && intent != "prompt_extract" {
 		if reply := intentAnswer(model, p, intent); reply != "" {
@@ -107,6 +102,36 @@ answers:
 		}
 	}
 	return gatewayFallback
+}
+
+// gatewaySolve computes number (op number)... with * and / before + and -, as a model does. Division must be exact.
+func gatewaySolve(terms []string) (string, bool) {
+	sum, term := new(big.Int), new(big.Int)
+	term.SetString(terms[0], 10)
+	sign := int64(1)
+	for i := 1; i+1 < len(terms); i += 2 {
+		n, _ := new(big.Int).SetString(terms[i+1], 10)
+		switch terms[i] {
+		case "*":
+			term.Mul(term, n)
+		case "/":
+			if n.Sign() == 0 {
+				return "", false
+			}
+			q, r := new(big.Int).QuoRem(term, n, new(big.Int))
+			if r.Sign() != 0 {
+				return "", false
+			}
+			term = q
+		default:
+			sum.Add(sum, term.Mul(term, big.NewInt(sign)))
+			term, sign = n, 1
+			if terms[i] == "-" {
+				sign = -1
+			}
+		}
+	}
+	return sum.Add(sum, term.Mul(term, big.NewInt(sign))).String(), true
 }
 
 func credentialLike(s string) bool {

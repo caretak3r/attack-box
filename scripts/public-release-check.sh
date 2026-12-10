@@ -117,6 +117,7 @@ paths=(
   internal/observability/tracing.go internal/observability/tracing_test.go
   internal/publicedge/gateway.go internal/publicedge/gateway_test.go internal/publicedge/capture.go internal/publicedge/capture_test.go
   internal/publicedge/engagement.go internal/publicedge/engagement_test.go internal/publicedge/loot.go internal/publicedge/loot_test.go
+  internal/publicedge/keycap.go internal/publicedge/keycap_test.go
   internal/publicedge/answer.go internal/publicedge/answer_test.go internal/publicedge/ollama.go internal/publicedge/personas.go internal/publicedge/mcp.go
   internal/publicedge/intent.go internal/publicedge/intent_test.go internal/publicedge/ack.go internal/publicedge/ack_test.go
   internal/publicedge/fidelity.go internal/publicedge/fidelity_test.go internal/publicedge/litellm_chain.go internal/publicedge/litellm_chain_test.go
