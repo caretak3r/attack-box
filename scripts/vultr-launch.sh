@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launch the Attack Box decoy on Vultr from the Mac. Runbook: docs/vultr-launch.md
-# Read-only: plan, status, ssh. They change things: create, bootstrap, lockdown, open, kill, destroy.
+# Read-only: plan, status, ssh. They change things: create, bootstrap, lockdown, open, kill, start, destroy.
 # The decoy never holds a Vultr key. Only resource IDs recorded in .vultr/state.json are ever touched.
 set -euo pipefail
 umask 077
@@ -39,6 +39,7 @@ Changes Vultr or the decoy:
                         Turn sshd off, delete the SSH firewall rule and the account SSH key.
   open --yes            Open the approved public ports. This is the final step.
   kill [--snapshot]     Power the instance off. A powered-off instance still bills.
+  start                 Power a halted instance on again, after a false alarm only.
   destroy --yes         Delete the instance, firewall group and SSH key recorded in the state file.
 
 Environment:
@@ -454,17 +455,28 @@ cmd_ssh() {
 }
 
 cmd_kill() {
-  local id
+  local id snap
   need jq; load_key
   id=$(st instance_id)
   [ -n "$id" ] || die "no instance recorded in $STATE"
   api POST "/instances/$id/halt" >/dev/null
   ok "power-off requested for $id. It still bills: destroy --yes stops billing"
   if [ "${1:-}" = --snapshot ]; then
-    api POST /snapshots "$(jq -n --arg i "$id" --arg d "forensic $(st label)" '{instance_id:$i,description:$d}')" >/dev/null
-    ok "forensic snapshot requested. Do not download it"
+    snap=$(api POST /snapshots "$(jq -n --arg i "$id" --arg d "forensic $(st label)" '{instance_id:$i,description:$d}')" | jq -r '.snapshot.id // empty')
+    [ -n "$snap" ] || die "snapshot request failed; take it in the Vultr console"
+    ok "forensic snapshot $snap requested. Do not download it"
   fi
   warn "if telemetry looks malicious, also lock the decoy to prevent further evidence egress"
+}
+
+# start powers a halted instance on again: only after a false alarm, never after a suspected compromise.
+cmd_start() {
+  local id
+  need jq; load_key
+  id=$(st instance_id)
+  [ -n "$id" ] || die "no instance recorded in $STATE"
+  api POST "/instances/$id/start" >/dev/null
+  ok "power-on requested for $id. Public ingress stays as the firewall left it"
 }
 
 cmd_destroy() {
@@ -493,6 +505,7 @@ case ${1:-} in
   status) shift; cmd_status "$@" ;;
   ssh) shift; cmd_ssh "$@" ;;
   kill) shift; cmd_kill "$@" ;;
+  start) shift; cmd_start "$@" ;;
   destroy) shift; cmd_destroy "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

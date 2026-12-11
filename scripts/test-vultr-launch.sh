@@ -90,7 +90,7 @@ case "$m $path" in
   "GET /instances/i-1") out='{"instance":{"id":"i-1","status":"active","power_status":"running","server_status":"ok","main_ip":"198.51.100.9","plan":"vc2-2c-4gb","region":"ewr","label":"decoy"}}' ;;
   "GET /instances/i-1/bandwidth?"*) out='{"bandwidth":{"2026-11-22":{"incoming_bytes":10485760,"outgoing_bytes":2097152}}}' ;;
   "POST /snapshots") out='{"snapshot":{"id":"s-1"}}'; code=201 ;;
-  "POST /instances/i-1/halt"|"DELETE "*) code=204 ;;
+  "POST /instances/i-1/halt"|"POST /instances/i-1/start"|"DELETE "*) code=204 ;;
   *) out='{"error":"unmocked"}'; code=404 ;;
 esac
 if [ "$k" = 1 ]; then case $cfg in *"Authorization: Bearer $MOCK_KEY"*) ;; *) out='{"error":"Invalid API key"}'; code=401 ;; esac; fi
@@ -335,8 +335,9 @@ t_closed_ingress_build_cannot_open() {
 t_status_and_kill() {
   do_create || return 1
   run "$K" -- status; [ "$RC" = 0 ] && has "$OUT" 'active/running/ok' && has "$OUT" 'out 2 MiB' && has "$OUT" 'billing' || { echo "$OUT"; return 1; }
-  run "$K" -- kill --snapshot; [ "$RC" = 0 ] || { echo "$OUT"; return 1; }
+  run "$K" -- kill --snapshot; [ "$RC" = 0 ] && has "$OUT" 'snapshot s-1 requested' || { echo "$OUT"; return 1; }
   [ "$(nonget | tail -n 2 | tr '\n' ',')" = 'POST /instances/i-1/halt,POST /snapshots,' ] || { echo "kill calls: $(nonget)"; return 1; }
+  run "$K" -- start; [ "$RC" = 0 ] && [ "$(nonget | tail -n 1)" = 'POST /instances/i-1/start' ] || { echo "$OUT"; return 1; }
 }
 
 t_destroy_deletes_only_recorded_ids() {

@@ -61,8 +61,37 @@ Before you deploy, confirm you have the reviewed release checkout and deployment
 7. Check evidence collection again. The VPS is now sealed.
 8. `open --yes`. The script adds one inbound rule per approved port. Test from a separate host, not from the Mac.
 
-Other commands: `status` (state, rules, 7-day bandwidth, billing), `kill [--snapshot]` (power off), `destroy --yes` (delete everything in the state file).
+Other commands: `status` (state, rules, 7-day bandwidth, billing), `kill [--snapshot]` (power off), `start` (power on after a false alarm), `destroy --yes` (delete everything in the state file).
 Rebuild every week and after every power-off alert: `destroy --yes`, then start at step 1.
+
+## Kill path
+
+Use this procedure when you suspect that the host is compromised. Do the steps in this order. Do not log in to the host to investigate.
+
+1. Close public ingress. From the live release folder, run `./firewall.sh close`, then `./firewall.sh preflight`. The output must be `Closed baseline verified: recorded SSH /32 only.` If the provider API does not respond, delete the public rules in the Vultr console.
+2. Run `scripts/vultr-launch.sh kill --snapshot`. The script halts the instance and requests a forensic snapshot. Write down the snapshot ID. Do not download the snapshot. If the script fails, halt the instance and take the snapshot in the Vultr console.
+3. Run `scripts/vultr-launch.sh status`. The instance must show `active/stopped/ok`.
+4. Revoke the write key that the host uses for off-host evidence. Until that store exists, there is no key to revoke.
+5. Rebuild from reviewed source: `destroy --yes`, then start at step 1 of the run order. Do not start the old instance again. Find the entry path before you open ingress again.
+
+After a false alarm only, run `start` instead of step 5. To open ingress again:
+
+1. Move `staging-receipt.json`, `public-https-receipt.json` and `firewall/public-firewall-ledger.json` aside in the release folder. The scripts do not replace these files.
+2. Run `python3 verify-staged.py <commit> <bundle-sha>`. The open step accepts a receipt for 30 minutes only.
+3. Run `./firewall.sh open <bundle-sha>`, then `python3 verify-public.py` and `./firewall.sh verify-open`. If port 3000 returns 429, the per-address limit is active. Wait 90 seconds, then run `verify-public.py` again.
+
+Rehearsal on 2026-12-11 with the live host:
+
+|Step|Time|
+|---|---|
+|Close ingress|17 s|
+|Halt and snapshot request|9 s|
+|Instance stopped, SSH unreachable|9 s after the halt request|
+|Snapshot complete (8.8 GB compressed)|about 8.5 min|
+|Start, SSH back, all five services active|24 s|
+|New staging receipt and open ingress|about 5 min|
+
+Public ingress was closed for 14 minutes in total. A start resets the per-key use counts of the gateway.
 
 ## What the script does for safety
 
