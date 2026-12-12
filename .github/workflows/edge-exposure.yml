@@ -1,0 +1,41 @@
+name: edge-exposure
+
+# From a GitHub runner, outside the admin /32: TCP 22 and every port other than the ten public ones
+# must not answer. The release check runs from the admin /32, which can reach SSH.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HOST: agentic-force.duckdns.org
+      PUBLIC: "80 443 1234 3000 4000 8000 8080 8188 8888 11434"
+    steps:
+      - name: reach the host
+        # One request on a public port proves the runner reaches the host, so closed ports below mean something.
+        # The exporters count this user agent as own traffic.
+        run: |
+          code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -A "attackbox-deploy-test/edge-exposure-$GITHUB_RUN_ID" "http://$HOST/")
+          [ "$code" != 000 ] || { echo "::error::host does not answer on port 80; the closed-port result would prove nothing"; exit 1; }
+
+      - name: non-public ports give no answer
+        run: |
+          addr=$(getent ahostsv4 "$HOST" | awk 'NR==1{print $1}')
+          [ -n "$addr" ] || { echo "::error::no IPv4 address for $HOST"; exit 1; }
+          export addr
+          # shellcheck disable=SC2016 # $addr expands in the inner bash, from the exported environment
+          open=$(seq 1 65535 | grep -vxF -f <(tr ' ' '\n' <<<"$PUBLIC") \
+            | xargs -P 512 -I{} bash -c 'timeout 2 bash -c "exec 3<>/dev/tcp/$addr/{}" 2>/dev/null && echo {}' \
+            | sort -n | tr '\n' ' ')
+          if [ -n "$open" ]; then
+            echo "::error::non-public TCP ports answer from outside the admin /32: $open"
+            exit 1
+          fi
+          echo "TCP 22 and the 65525 non-public ports give no answer."
