@@ -925,6 +925,7 @@ setup_systemd_units() {
     local units=(
         "attackbox-shipper.service"
         "attackbox-falco-adapter.service"
+        "attackbox-gvisortrace.service"
         "attackbox-egress-adapter.service"
         "attackbox.service"
         "attackbox-nft-refresh.service"
@@ -984,6 +985,7 @@ check_binaries() {
     local binaries=(
         "/usr/local/bin/attackbox-shipper"
         "/usr/local/bin/attackbox-hostreader"
+        "/usr/local/bin/attackbox-gvisortrace"
     )
 
     local missing=()
@@ -1102,6 +1104,11 @@ start_services() {
     systemctl enable attackbox-falco-adapter
     systemctl restart attackbox-falco-adapter
     ok "Started attackbox-falco-adapter"
+
+    # Falco 0.44 and later cannot see inside gVisor; this adapter reports in-sandbox activity
+    systemctl enable attackbox-gvisortrace
+    systemctl restart attackbox-gvisortrace
+    ok "Started attackbox-gvisortrace"
 
     systemctl enable attackbox-egress-adapter
     systemctl restart attackbox-egress-adapter
@@ -1285,7 +1292,7 @@ prepare_bait() {
     docker build --network=none --build-arg OFFLINE_GO_BUILD=1 --target shipper-export --output type=local,dest="$shipper_build" "$repo_root"
     # Atomic replacement also works while the old executable is running.
     local binary staged_binary
-    for binary in attackbox-shipper attackbox-hostreader; do
+    for binary in attackbox-shipper attackbox-hostreader attackbox-gvisortrace; do
         staged_binary=$(mktemp "/usr/local/bin/.${binary}.XXXXXX")
         install -m 0755 -o root -g root "$shipper_build/$binary" "$staged_binary"
         mv -f -- "$staged_binary" "/usr/local/bin/$binary"

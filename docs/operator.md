@@ -243,7 +243,7 @@ sudo du -sh /var/lib/attackbox-shipper/queue
 sudo df -h /var/lib/attackbox-shipper/queue
 ```
 
-The `attackbox` unit wraps detached Compose. Its journal does not replace container logs. Inspect `attackbox-falco-adapter.service`, `attackbox-egress-adapter.service`, and `falco-modern-bpf.service` when their streams stop. An oversized stdin line terminates the adapter scanner; service restart does not recover skipped source records. Native Falco on the host cannot prove the absence of activity inside gVisor.
+The `attackbox` unit wraps detached Compose. Its journal does not replace container logs. Inspect `attackbox-falco-adapter.service`, `attackbox-egress-adapter.service`, `attackbox-gvisortrace.service`, and `falco-modern-bpf.service` when their streams stop. An oversized stdin line terminates the adapter scanner; service restart does not recover skipped source records. Native Falco on the host cannot see inside gVisor. `attackbox-gvisortrace` reports in-sandbox process starts, writes and outbound connections as Falco lines with `"source":"gvisor"`. Each sandbox gets the rule `gVisor trace session attached` when the adapter starts or the sandbox starts. If a running sandbox has no such line, it is not traced. To check, run `sudo runsc --root /run/docker/runtime-runc/moby trace list <container-id>`.
 
 Check the evidence files on the host for recent activity. Use the console (`cmd/attackbox-live`) or pull evidence to the Mac with `scripts/evidence-pull.sh`. Missing heartbeat, stale bait activity, growing physical disk use, queue corruption, replay gaps, and endpoint failures need investigation. None alone proves compromise.
 

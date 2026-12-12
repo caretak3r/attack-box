@@ -1,0 +1,39 @@
+[Unit]
+Description=Attack-box gVisor sandbox trace adapter
+Documentation=https://github.com/example/attack-box
+After=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+
+# Attaches a runsc trace session to each sandbox and appends in-sandbox process starts, writes and
+# outbound connections to the Falco event file. The Falco host reader ships them.
+ExecStart=/usr/local/bin/attackbox-gvisortrace -socket /run/attackbox-gvisortrace/trace.sock -out /var/log/falco-events.jsonl
+RuntimeDirectory=attackbox-gvisortrace
+RuntimeDirectoryMode=0700
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/log /run/attackbox-gvisortrace /run/docker/runtime-runc
+RestrictAddressFamilies=AF_UNIX
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=attackbox-gvisortrace
+
+# Restart policy
+Restart=on-failure
+RestartSec=5s
+
+# Resource limits
+MemoryMax=128M
+TasksMax=50
+
+[Install]
+WantedBy=multi-user.target
