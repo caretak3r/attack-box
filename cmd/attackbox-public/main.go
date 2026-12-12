@@ -153,8 +153,10 @@ func newApp(cfg config, listen func() (net.Listener, error)) (_ *app, err error)
 
 	// "h2" must be named here: if a plain listener's Serve reaches the server before ServeTLS, net/http sets up HTTP/2 only when the config asks for it, but ServeTLS offers h2 in ALPN anyway.
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: a.getCertificate, GetConfigForClient: a.noteSNI, NextProtos: []string{"h2", "http/1.1"}}
+	health := publicedge.NewGateway(nil)
+	health.Uncapped = true
 	a.server = &http.Server{
-		Handler:           a.admit(gateway, publicedge.NewGateway(nil)),
+		Handler:           a.admit(gateway, health),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

@@ -39,6 +39,16 @@ func TestGatewayKeyCapRefusesAUsedUpKey(t *testing.T) {
 	if w := send(4000, http.MethodPost, "/v1/chat/completions", "sk-other-key"); w.Code != http.StatusOK {
 		t.Fatalf("another key: status %d, want 200", w.Code)
 	}
+	healthcheck := NewGateway(nil)
+	healthcheck.Uncapped = true
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer sk-relay-key")
+	hw := httptest.NewRecorder()
+	healthcheck.ServeHTTP(hw, r.WithContext(WithPort(r.Context(), 4000)))
+	if hw.Code != http.StatusOK {
+		t.Fatalf("healthcheck gateway with a used-up key: status %d, want 200", hw.Code)
+	}
 
 	for range 2 {
 		send(3000, http.MethodGet, "/api/v1/tools/", "session-token")

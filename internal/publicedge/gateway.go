@@ -137,6 +137,8 @@ type Gateway struct {
 	slots  chan struct{}
 	// Capture, when set, keeps raw request lines on local disk; they are never exported.
 	Capture *Capture
+	// Uncapped serves the in-container healthcheck, whose fixed key would otherwise use up the per-key cap.
+	Uncapped bool
 }
 
 // gatewayCanary seeds the fake keys; a new process gives each peer new keys.
@@ -365,7 +367,7 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 			route = label
 			if source, _, _ := gatewayCredential(r); persona.needKey && source == "" {
 				persona.noKey(w, r)
-			} else if persona.keyUsedUp(r) {
+			} else if !g.Uncapped && persona.keyUsedUp(r) {
 				persona.answerBadKey(w, r)
 			} else {
 				h(w, r)
@@ -389,7 +391,7 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if persona.keyUsedUp(r) {
+	if !g.Uncapped && persona.keyUsedUp(r) {
 		drain()
 		persona.answerBadKey(w, r)
 		return
