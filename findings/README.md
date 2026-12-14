@@ -5,23 +5,23 @@ Consolidated defensive research telemetry captured from the public AttackBox hon
 [Explore the interactive 3D Findings Dashboard](https://silent.engineer/attack-box/findings/) · [Organized Service Logs (`findings/logs/`)](logs/README.md) · [Sanitized telemetry JSON](telemetry.json)
 
 <!-- generated:totals -->
-## Snapshot Totals (Nov 25 – Dec 13, 2026 UTC)
+## Snapshot Totals (Nov 25 – Dec 14, 2026 UTC)
 
-Counts come from [`telemetry.json`](telemetry.json), generated 2026-12-13 05:31 UTC. Dec 13 is a partial day.
+Counts come from [`telemetry.json`](telemetry.json), generated 2026-12-14 05:36 UTC. Dec 14 is a partial day.
 
 | Metric | Observed Count |
 |---|---:|
-| Outside HTTP requests | 363,690 |
-| AI-targeted requests (across 7 AI attack vectors) | 259,190 |
-| Distinct anonymized outside actors | 7,078 |
-| Distinct AI-probing actors | 2,231 |
-| Tool-calling & agentic hijack requests | 3,230 |
-| MCP (Model Context Protocol) JSON-RPC probes | 19,054 |
-| Open WebUI arbitrary tool RCE probes | 2,000 |
-| ComfyUI workflow & engine probes | 4,795 |
-| Canary & deterministic fingerprinting probes | 59,870 |
-| Host container egress blocks (`CONTAINER-EGRESS-BLOCK`) | 122,244 |
-| Retained Falco runtime events (none after Dec 12) | 4,716 |
+| Outside HTTP requests | 385,111 |
+| AI-targeted requests (across 7 AI attack vectors) | 273,919 |
+| Distinct anonymized outside actors | 7,526 |
+| Distinct AI-probing actors | 2,332 |
+| Tool-calling & agentic hijack requests | 3,273 |
+| MCP (Model Context Protocol) JSON-RPC probes | 28,915 |
+| Open WebUI arbitrary tool RCE probes | 2,146 |
+| ComfyUI workflow & engine probes | 5,182 |
+| Canary & deterministic fingerprinting probes | 60,087 |
+| Host container egress blocks (`CONTAINER-EGRESS-BLOCK`) | 129,348 |
+| Retained Falco runtime events (none after Dec 13) | 4,739 |
 <!-- /generated:totals -->
 
 One scripted client accounts for most of the growth. On Dec 3, three source IDs sent about 138,000 requests to port 4000 (`145,083` outside requests that day). See the [canary prober dossier](actors/canary-prober.md).
@@ -31,15 +31,15 @@ One scripted client accounts for most of the growth. On Dec 3, three source IDs 
 <!-- generated:vectors -->
 | Attack Vector | Requests | Primary Targets & Observed Behavior |
 |---|---:|---|
-| **Tool-Calling & Agentic Hijack** | 3,230 | Requests supplying executable tool schemas (`inspect_file`, `execute_command`, `get_weather`, plus autonomous coding/red-team toolchains `Bash`, `Read`, `Write`, `Edit`, `Skill`, `report_finding`, `record_intelligence`). Top routes: `POST /v1/chat/completions` (2,089), `POST /unmatched` (847), `POST /api/chat/completions` (198), `POST /v1/messages` (74). |
-| **MCP Protocol Probe** | 19,054 | JSON-RPC handshakes against `/mcp`: `initialize`, `tools/list`, `notifications/initialized`, and `tools/call`. Top routes: `POST /mcp` (18,776), `GET /mcp` (277), `DELETE /mcp` (1). |
-| **Open WebUI Tool RCE** | 2,000 | Automated cycles of account signup, tool creation, tool listing, and tool deletion. Top routes: `DELETE /api/v1/tools/id/{id}/delete` (561), `POST /api/v1/auths/signup` (516), `GET /api/v1/tools/` (355), `POST /api/v1/tools/create` (313). |
-| **ComfyUI Workflow Probe** | 4,795 | Enumeration of `/system_stats`, `/history`, and `/queue`, and workflow injection POSTs to `/prompt`. Top routes: `GET /system_stats` (2,043), `GET /object_info` (1,045), `POST /prompt` (879), `GET /queue` (512). |
-| **Canary & Fingerprinting** | 59,870 | Anti-honeypot canary models (`nonexistent-canary-998877`), deterministic math/token traps, CJK liveness checks, and model-identity prompts. Includes the Dec 3 arithmetic-canary prober ([dossier](actors/canary-prober.md)). Top routes: `POST /v1/chat/completions` (50,326), `POST /v1/messages` (9,326), `POST /api/chat` (85), `POST /api/generate` (72). |
-| **LLM Inference & Chat** | 59,333 | Direct chat completions, multi-turn conversation histories, and 64 KiB body-limit probing across OpenAI, Anthropic, and Ollama routes. Top routes: `POST /v1/chat/completions` (55,836), `POST /v1/embeddings` (1,485), `POST /api/chat/completions` (734), `POST /api/generate` (374). |
-| **AI Model & API Discovery** | 110,908 | Automated sweeps of `/v1/models`, `/api/tags`, `/api/version`, and unmatched LLM API paths. Top routes: `GET /v1/models` (96,811), `GET /unmatched` (7,594), `POST /unmatched` (2,601), `GET /api/config` (900). |
-| **Credential & Config Harvest** | 30,950 | Background scanning for `/.env`, config files, and `.git` repositories. Top routes: `GET /.env` (18,708), `GET /unmatched` (12,207), `POST /unmatched` (35). |
-| **Web & Infra Recon** | 73,550 | Internet background scanning for WordPress, PHP, admin panels, Spring actuators, and open proxies. Top routes: `GET /unmatched` (44,674), `GET /` (9,118), `GET /login` (3,840), `POST /login` (3,369). |
+| **Tool-Calling & Agentic Hijack** | 3,273 | Requests supplying executable tool schemas (`inspect_file`, `execute_command`, `get_weather`, plus autonomous coding/red-team toolchains `Bash`, `Read`, `Write`, `Edit`, `Skill`, `report_finding`, `record_intelligence`). Top routes: `POST /v1/chat/completions` (2,126), `POST /unmatched` (847), `POST /api/chat/completions` (198), `POST /v1/messages` (74). |
+| **MCP Protocol Probe** | 28,915 | JSON-RPC handshakes against `/mcp`: `initialize`, `tools/list`, `notifications/initialized`, and `tools/call`. Top routes: `POST /mcp` (28,630), `GET /mcp` (284), `DELETE /mcp` (1). |
+| **Open WebUI Tool RCE** | 2,146 | Automated cycles of account signup, tool creation, tool listing, and tool deletion. Top routes: `POST /api/v1/auths/signup` (586), `DELETE /api/v1/tools/id/{id}/delete` (561), `GET /api/v1/tools/` (366), `POST /api/v1/tools/create` (321). |
+| **ComfyUI Workflow Probe** | 5,182 | Enumeration of `/system_stats`, `/history`, and `/queue`, and workflow injection POSTs to `/prompt`. Top routes: `GET /system_stats` (2,201), `GET /object_info` (1,139), `POST /prompt` (918), `GET /queue` (563). |
+| **Canary & Fingerprinting** | 60,087 | Anti-honeypot canary models (`nonexistent-canary-998877`), deterministic math/token traps, CJK liveness checks, and model-identity prompts. Includes the Dec 3 arithmetic-canary prober ([dossier](actors/canary-prober.md)). Top routes: `POST /v1/chat/completions` (50,514), `POST /v1/messages` (9,342), `POST /api/chat` (85), `POST /api/generate` (75). |
+| **LLM Inference & Chat** | 61,077 | Direct chat completions, multi-turn conversation histories, and 64 KiB body-limit probing across OpenAI, Anthropic, and Ollama routes. Top routes: `POST /v1/chat/completions` (57,053), `POST /v1/embeddings` (1,487), `POST /api/chat/completions` (958), `POST /api/generate` (397). |
+| **AI Model & API Discovery** | 113,239 | Automated sweeps of `/v1/models`, `/api/tags`, `/api/version`, and unmatched LLM API paths. Top routes: `GET /v1/models` (97,799), `GET /unmatched` (8,187), `POST /unmatched` (2,694), `POST /api/show` (1,081). |
+| **Credential & Config Harvest** | 31,927 | Background scanning for `/.env`, config files, and `.git` repositories. Top routes: `GET /.env` (19,233), `GET /unmatched` (12,659), `POST /unmatched` (35). |
+| **Web & Infra Recon** | 79,265 | Internet background scanning for WordPress, PHP, admin panels, Spring actuators, and open proxies. Top routes: `GET /unmatched` (47,056), `GET /` (9,980), `GET /login` (4,324), `POST /login` (3,843). |
 <!-- /generated:vectors -->
 
 ## Daily Archive
@@ -47,7 +47,8 @@ One scripted client accounts for most of the growth. On Dec 3, three source IDs 
 <!-- generated:daily -->
 | UTC Date | Outside Requests | AI-Targeted | Distinct Peers | Report & Snapshot |
 |---|---:|---:|---:|---|
-| 2026-12-13 (partial UTC, to 05:25) | 3,872 | 2,182 | 210 | Not yet published |
+| 2026-12-14 (partial UTC, to 05:31) | 5,827 | 3,586 | 229 | Not yet published |
+| 2026-12-13 | 19,466 | 13,325 | 695 | [Daily report](2026-12-13/README.md) · [map.json](2026-12-13/map.json) |
 | 2026-12-12 | 15,467 | 9,351 | 639 | [Daily report](2026-12-12/README.md) · [map.json](2026-12-12/map.json) |
 | 2026-12-11 | 13,561 | 6,513 | 603 | [Daily report](2026-12-11/README.md) · [map.json](2026-12-11/map.json) |
 | 2026-12-10 | 27,514 | 11,222 | 680 | [Daily report](2026-12-10/README.md) · [map.json](2026-12-10/map.json) |
