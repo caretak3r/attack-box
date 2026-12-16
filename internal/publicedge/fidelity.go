@@ -1,9 +1,23 @@
 package publicedge
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
+
+// gatewayVLLMModels lists the one model that vLLM serves, in the v0.10.2 format: the time and the permission ID change on each request.
+func gatewayVLLMModels(w http.ResponseWriter, _ *http.Request) {
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	now := strconv.FormatInt(time.Now().Unix(), 10)
+	gatewayReply(w, 200, gatewayJSON, `{"object":"list","data":[{"id":"`+gatewayModel+`","object":"model","created":`+now+`,"owned_by":"vllm","root":"`+gatewayModel+
+		`","parent":null,"max_model_len":8192,"permission":[{"id":"modelperm-`+hex.EncodeToString(id[:])+`","object":"model_permission","created":`+now+
+		`,"allow_create_engine":false,"allow_sampling":true,"allow_logprobs":true,"allow_search_indices":false,"allow_view":true,"allow_fine_tuning":false,"organization":"*","group":null,"is_blocking":false}]}]}`)
+}
 
 // gatewayLlamaCppProps answers with the persona's model and plausible configuration.
 func gatewayLlamaCppProps(w http.ResponseWriter, r *http.Request) {
@@ -32,11 +46,8 @@ func gatewayLlamaCppOptions(w http.ResponseWriter, _ *http.Request) {
 }
 
 // gatewayVLLMMetrics answers with static Prometheus metrics matching vLLM v0.10.2.
-func gatewayVLLMMetrics(w http.ResponseWriter, r *http.Request) {
-	model := requestPersona(r).owner
-	if model == "" {
-		model = "vllm"
-	}
+func gatewayVLLMMetrics(w http.ResponseWriter, _ *http.Request) {
+	model := gatewayModel
 	metrics := `# HELP vllm:request_success_total Count of successfully processed requests.
 # TYPE vllm:request_success_total counter
 vllm:request_success_total{engine="0",finished_reason="stop",model_name="` + model + `"} 42

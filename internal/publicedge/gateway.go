@@ -293,13 +293,7 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 	}()
 
 	persona := requestPersona(r)
-	if persona.paths == nil { // a product port sends only the headers of its product
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-	}
-	if persona.server != "" {
-		w.Header().Set("Server", persona.server)
-	}
+	persona.headers(w)
 	// One trailing slash is a valid target: FastAPI products route paths such as /api/v1/tools/.
 	clean := r.URL.Path
 	if len(clean) > 1 {
@@ -327,8 +321,7 @@ func (g *Gateway) ServeHTTP(base http.ResponseWriter, req *http.Request) {
 	case g.slots <- struct{}{}:
 		defer func() { <-g.slots }()
 	default:
-		w.Header().Set("Retry-After", "1")
-		gatewayReply(w, http.StatusTooManyRequests, "text/plain; charset=utf-8", "busy\n")
+		persona.answerBusy(w, r)
 		return
 	}
 	if r.Body != nil {
@@ -583,16 +576,22 @@ func gatewayReadObject(r *http.Request) (map[string]json.RawMessage, int) {
 }
 
 func gatewayModels(w http.ResponseWriter, r *http.Request) {
-	port := requestPort(r)
-	if port == 8080 {
+	persona := requestPersona(r)
+	switch port := requestPort(r); port {
+	case 8080:
 		gatewayLlamaCppModels(w, r)
 		return
-	}
-	if port == 8188 {
-		gatewayComfyModels(w, r)
+	case 8000:
+		gatewayVLLMModels(w, r)
+		return
+	case 8188, 8888: // neither product has an OpenAI model list; ComfyUI has its own /models
+		if port == 8188 && (r.URL.Path == "/models" || r.URL.Path == "/api/models") {
+			gatewayComfyModels(w, r)
+		} else {
+			persona.answerNotFound(w, r)
+		}
 		return
 	}
-	persona := requestPersona(r)
 	var entries []string
 	for _, m := range gatewayModelList {
 		owner := "local"

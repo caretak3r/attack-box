@@ -75,7 +75,7 @@ A span does not contain prompts, bodies, raw paths, or arbitrary headers. The re
 
 | Control | Limit |
 |---|---|
-| Request rate | 5 requests each second from all clients together, with a burst of 40. The gateway answers 429 to the others. |
+| Request rate | 5 requests each second from all clients together, with a burst of 40. The gateway refuses the others with the overload answer of the port product, for example the uvicorn 503 on port 3000, and 429 on port 443. |
 | Connections | 128 at the same time. |
 | Request body | 64 KiB. |
 | Connection spans | 1 each second, with a burst of 16. A counter keeps the full number. |

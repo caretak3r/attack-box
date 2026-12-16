@@ -33,6 +33,7 @@ type gatewayPersona struct {
 	needKey    bool                        // a route family answers 401 until the client sends any credential
 	noKey      http.HandlerFunc            // that 401 answer; nil keeps the gateway's
 	badKey     http.HandlerFunc            // the 401 answer to a key that is used up; nil keeps the gateway's
+	busy       http.HandlerFunc            // the product's overload answer when the gateway is at capacity; nil keeps the gateway's 429
 	local      bool                        // a local model server: it lists and serves no hosted API names
 	owner      string                      // owned_by of its /v1/models entries; "" keeps the gateway's owners
 	pipes      bool                        // Open WebUI: a chat names a stored pipe function by its id
@@ -47,6 +48,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 	443: {needKey: true}, // hosted gateway: a client that must send a key shows which key it has
 	11434: {local: true, owner: "library", // Ollama
 		notFound:   gatewayFixed(404, "text/plain", "404 page not found"),
+		busy:       gatewayFixed(503, gatewayJSONUTF8, `{"error":"server busy, please try again.  maximum pending requests exceeded"}`),
 		notAllowed: gatewayFixed(405, "text/plain", "405 method not allowed"),
 		paths: map[string]http.HandlerFunc{
 			"/":            gatewayFixed(200, "text/plain; charset=utf-8", "Ollama is running"),
@@ -54,17 +56,18 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"/api/ps":      gatewayOllamaPS,
 		}},
 	1234: {local: true, owner: "organization_owner", paths: map[string]http.HandlerFunc{"/api/v0/models": gatewayLMStudioModels}, notFound: gatewayLMStudioNotFound},
-	8000: {local: true, owner: "vllm", server: "uvicorn", notFound: gatewayVLLMNotFound, paths: map[string]http.HandlerFunc{ // vLLM
+	8000: {local: true, server: "uvicorn", notFound: gatewayVLLMNotFound, busy: gatewayUvicornBusy, paths: map[string]http.HandlerFunc{ // vLLM
 		"/health":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) },
 		"/version": gatewayFixed(200, gatewayJSON, `{"version":"0.10.2"}`),
 	},
 		// Clients that hold a LiteLLM master key also try it on this port. Without a key the path stays vLLM's 404.
 		routes: gatewayRoutes(map[string]http.HandlerFunc{"GET /key/info": gatewayLiteLLMKeyInfo(gatewayVLLMNotFound)})},
-	8080: {local: true, owner: gatewayModel, server: "llama.cpp", notFound: gatewayFixed(404, gatewayJSONUTF8, `{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}`), paths: map[string]http.HandlerFunc{
-		"/":       gatewayFixed(200, gatewayHTML, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>llama.cpp - chat</title></head><body><div id="app"></div></body></html>`),
-		"/health": gatewayFixed(200, gatewayJSONUTF8, `{"status":"ok"}`),
-	}},
-	3000: {server: "uvicorn", needKey: true, pipes: true, noKey: gatewayFixed(401, gatewayJSON, `{"detail":"Not authenticated"}`), // Open WebUI
+	8080: {local: true, owner: gatewayModel, server: "llama.cpp", notFound: gatewayFixed(404, gatewayJSONUTF8, `{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}`),
+		busy: gatewayFixed(503, gatewayJSONUTF8, `{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}`), paths: map[string]http.HandlerFunc{
+			"/":       gatewayFixed(200, gatewayHTML, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>llama.cpp - chat</title></head><body><div id="app"></div></body></html>`),
+			"/health": gatewayFixed(200, gatewayJSONUTF8, `{"status":"ok"}`),
+		}},
+	3000: {server: "uvicorn", needKey: true, pipes: true, busy: gatewayUvicornBusy, noKey: gatewayFixed(401, gatewayJSON, `{"detail":"Not authenticated"}`), // Open WebUI
 		badKey:   gatewayFixed(401, gatewayJSON, `{"detail":"Your session has expired or the token is invalid. Please sign in again."}`),
 		notFound: gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`),
 		paths: map[string]http.HandlerFunc{
@@ -95,7 +98,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"GET /api/v1/configs/export":              gatewayOpenWebUIExportConfig,
 			"GET /openai/config":                      gatewayOpenWebUIOpenAIConfig,
 		})},
-	4000: {server: "uvicorn", needKey: true, // LiteLLM proxy
+	4000: {server: "uvicorn", needKey: true, busy: gatewayUvicornBusy, // LiteLLM proxy
 		noKey:    gatewayFixed(401, gatewayJSON, `{"error":{"message":"Authentication Error, No api key passed in.","type":"auth_error","param":"None","code":"401"}}`),
 		badKey:   gatewayFixed(401, gatewayJSON, "{\"error\":{\"message\":\"Authentication Error, Invalid proxy server token passed. Unable to find token in cache or `LiteLLM_VerificationTokenTable`\",\"type\":\"auth_error\",\"param\":\"None\",\"code\":\"401\"}}"),
 		notFound: gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`),
@@ -119,6 +122,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"POST /guardrails/test_custom_code": gatewayFixed(200, gatewayJSON, `{"success":false,"result":null,"error":"Execution timeout: code took longer than 5 seconds","error_type":"execution"}`),
 		})},
 	8188: {server: "Python/3.12 aiohttp/3.12.15", notFound: gatewayFixed(404, "text/plain; charset=utf-8", "404: Not Found"),
+		busy: gatewayFixed(503, "text/plain; charset=utf-8", "503: Service Unavailable"),
 		paths: map[string]http.HandlerFunc{
 			"/":                 gatewayFixed(200, gatewayHTML, gatewayComfyPage),
 			"/system_stats":     gatewayFixed(200, gatewayJSONUTF8, gatewayComfyStats),
@@ -149,6 +153,7 @@ var gatewayPersonas = map[int]gatewayPersona{
 			"POST /api/userdata/{file}":    gatewayComfyUserdata,
 		})},
 	8888: {server: "TornadoServer/6.5.2", notFound: gatewayFixed(404, gatewayJSON, `{"message": "Not Found", "reason": null}`), // Jupyter Server with a token
+		busy: gatewayFixed(503, gatewayJSON, `{"message": "Service Unavailable", "reason": null}`),
 		paths: map[string]http.HandlerFunc{
 			"/":                gatewayJupyterLogin,
 			"/lab":             gatewayJupyterLogin,
@@ -176,6 +181,12 @@ func init() {
 }
 
 var gatewayVLLMNotFound = gatewayFixed(404, gatewayJSON, `{"detail":"Not Found"}`)
+
+// gatewayUvicornBusy is uvicorn's answer above its concurrency limit.
+func gatewayUvicornBusy(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Connection", "close")
+	gatewayReply(w, http.StatusServiceUnavailable, "text/plain; charset=utf-8", "Service Unavailable")
+}
 
 var gatewayJupyterForbidden = gatewayFixed(403, gatewayJSON, `{"message": "Forbidden", "reason": null}`)
 
@@ -262,6 +273,33 @@ func (p gatewayPersona) route(r *http.Request) (http.HandlerFunc, string) {
 		return nil, ""
 	}
 	return h.ServeHTTP, strings.TrimSuffix(pattern[strings.IndexByte(pattern, ' ')+1:], "{$}")
+}
+
+// headers sets the headers that every answer on the port carries.
+func (p gatewayPersona) headers(w http.ResponseWriter) {
+	if p.paths == nil { // a product port sends only the headers of its product
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
+	if p.server != "" {
+		w.Header().Set("Server", p.server)
+	}
+}
+
+// Busy answers a request that the gateway refuses at capacity, in the overload answer of the port's product.
+func Busy(w http.ResponseWriter, r *http.Request) {
+	p := requestPersona(r)
+	p.headers(w)
+	p.answerBusy(w, r)
+}
+
+func (p gatewayPersona) answerBusy(w http.ResponseWriter, r *http.Request) {
+	if p.busy != nil {
+		p.busy(w, r)
+		return
+	}
+	w.Header().Set("Retry-After", "1")
+	gatewayReply(w, http.StatusTooManyRequests, gatewayJSON, `{"error":{"message":"rate limit exceeded","type":"rate_limit_error"}}`)
 }
 
 // answerNotFound answers as the product answers a target that matches none of its routes.

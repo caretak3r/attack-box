@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -101,13 +102,13 @@ func TestVLLMMetrics(t *testing.T) {
 	for _, line := range []string{
 		`# HELP vllm:request_success_total Count of successfully processed requests.`,
 		`# TYPE vllm:request_success_total counter`,
-		`vllm:request_success_total{engine="0",finished_reason="stop",model_name="vllm"}`,
+		`vllm:request_success_total{engine="0",finished_reason="stop",model_name="local-instruct-8b"}`,
 		`# HELP vllm:time_to_first_token_seconds Histogram of time to first token in seconds.`,
-		`vllm:time_to_first_token_seconds_bucket{engine="0",model_name="vllm",le="0.001"}`,
+		`vllm:time_to_first_token_seconds_bucket{engine="0",model_name="local-instruct-8b",le="0.001"}`,
 		`# HELP vllm:prompt_tokens_total Number of prefill tokens processed.`,
-		`vllm:prompt_tokens_total{engine="0",model_name="vllm"}`,
+		`vllm:prompt_tokens_total{engine="0",model_name="local-instruct-8b"}`,
 		`# HELP vllm:num_requests_running Number of requests currently being processed.`,
-		`vllm:num_requests_running{engine="0",model_name="vllm"}`,
+		`vllm:num_requests_running{engine="0",model_name="local-instruct-8b"}`,
 	} {
 		if !strings.Contains(body, line) {
 			t.Errorf("GET /metrics: missing line %q", line)
@@ -185,5 +186,55 @@ func TestOpenWebUIConnectBadRequest(t *testing.T) {
 	NewGateway(nil).ServeHTTP(w, r.WithContext(WithPort(r.Context(), 3000)))
 	if w.Code != 400 {
 		t.Errorf("CONNECT: got %d, want 400", w.Code)
+	}
+}
+
+func TestGatewayModelCatalogs(t *testing.T) {
+	first, second := gatewayDo(t, 8000, "GET", "/v1/models", "").Body.String(), gatewayDo(t, 8000, "GET", "/v1/models", "").Body.String()
+	perm := regexp.MustCompile(`"modelperm-[0-9a-f]{32}"`)
+	if strings.Count(first, `"object":"model"`) != 1 || !strings.Contains(first, `"id":"local-instruct-8b"`) || !strings.Contains(first, `"owned_by":"vllm"`) ||
+		perm.FindString(first) == "" || perm.FindString(first) == perm.FindString(second) {
+		t.Errorf("vLLM lists one model with a fresh permission ID: %s | %s", first, second)
+	}
+	for _, tc := range []struct {
+		port         int
+		path, status string
+		want         string
+	}{
+		{8888, "/v1/models", "404", `{"message": "Not Found", "reason": null}`},
+		{8188, "/v1/models", "404", "404: Not Found"},
+		{8188, "/models", "200", `"checkpoints"`},
+		{8188, "/api/models", "200", `"checkpoints"`},
+	} {
+		rec := gatewayDo(t, tc.port, "GET", tc.path, "")
+		if got := strconv.Itoa(rec.Code); got != tc.status || !strings.Contains(rec.Body.String(), tc.want) || strings.Contains(rec.Body.String(), gatewayModel) {
+			t.Errorf("%d %s: %s %s", tc.port, tc.path, got, rec.Body)
+		}
+	}
+}
+
+func TestGatewayBusyPersona(t *testing.T) {
+	for _, tc := range []struct {
+		port              int
+		status            int
+		server, ct, body  string
+		retryAfter, close bool
+	}{
+		{3000, 503, "uvicorn", "text/plain; charset=utf-8", "Service Unavailable", false, true},
+		{8000, 503, "uvicorn", "text/plain; charset=utf-8", "Service Unavailable", false, true},
+		{11434, 503, "", gatewayJSONUTF8, `{"error":"server busy, please try again.  maximum pending requests exceeded"}`, false, false},
+		{8080, 503, "llama.cpp", gatewayJSONUTF8, `"type":"unavailable_error"`, false, false},
+		{8188, 503, "Python/3.12 aiohttp/3.12.15", "text/plain; charset=utf-8", "503: Service Unavailable", false, false},
+		{8888, 503, "TornadoServer/6.5.2", gatewayJSON, `{"message": "Service Unavailable", "reason": null}`, false, false},
+		{443, 429, "", gatewayJSON, `"type":"rate_limit_error"`, true, false},
+	} {
+		r := httptest.NewRequest("GET", "/v1/models", nil)
+		w := httptest.NewRecorder()
+		Busy(w, r.WithContext(WithPort(r.Context(), tc.port)))
+		h := w.Header()
+		if w.Code != tc.status || h.Get("Server") != tc.server || h.Get("Content-Type") != tc.ct || !strings.Contains(w.Body.String(), tc.body) ||
+			(h.Get("Retry-After") == "1") != tc.retryAfter || (h.Get("Connection") == "close") != tc.close {
+			t.Errorf("port %d: %d %v %q", tc.port, w.Code, h, w.Body)
+		}
 	}
 }

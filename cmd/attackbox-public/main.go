@@ -220,8 +220,7 @@ func (a *app) admit(next, probe http.Handler) http.Handler {
 		now := time.Now()
 		if !a.limiter.allow(now) {
 			a.limited.Add(1)
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "busy", http.StatusTooManyRequests)
+			publicedge.Busy(w, r)
 			return
 		}
 		a.accepted.Add(1)
