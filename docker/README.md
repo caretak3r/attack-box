@@ -32,7 +32,7 @@ head -c 64 /dev/urandom | base64 -w 0 > secrets/redaction.key
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
   -keyout secrets/server.key \
   -out secrets/server.crt \
-  -subj "/CN=attackbox.local"
+  -subj "/CN=localhost"
 ```
 
 Then fix ownership and modes (see below):
@@ -192,7 +192,13 @@ TLS and reverse proxy settings in `docker/nginx/nginx.conf`:
 - Proxy buffering disabled for SSE/NDJSON streaming
 - 300s read/send timeouts for long responses
 - 1MB request body limit
-- Security headers (HSTS, X-Content-Type-Options, X-Frame-Options)
+
+The proxy edge follows the OpenAI persona:
+- No project name in the certificate, headers, or error bodies. The bootstrap certificate uses `CN=localhost`; `scripts/duckdns-tls.sh` replaces it with a public certificate.
+- No proxy-only headers (HSTS, X-Frame-Options, X-Content-Type-Options) and no health route. nginx sends `Server: nginx` without a version; a `Server` header from the bait passes through.
+- A body above 1 MiB gets 413 and an upstream failure gets 503, both as OpenAI JSON errors with an `X-Request-Id` of `req_` plus the edge request ID.
+
+Known differences: api.openai.com sends `Server: cloudflare`. nginx answers malformed requests, such as an encoded path above the root, with its HTML 400 page before an API body is possible. The HTTP port 8080 redirects to `https://<host>:8443`.
 
 ## Validation
 

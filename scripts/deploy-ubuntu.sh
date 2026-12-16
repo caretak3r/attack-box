@@ -1261,7 +1261,7 @@ prepare_bait() {
         (umask 077; openssl req -x509 -newkey rsa:2048 -nodes \
             -keyout "$SECRETS_DIR/server.key" \
             -out "$SECRETS_DIR/server.crt" \
-            -days 365 -subj "/CN=attackbox-proxy" 2>/dev/null)
+            -days 365 -subj "/CN=localhost" 2>/dev/null)
         ok "Generated TLS certificate"
     fi
 

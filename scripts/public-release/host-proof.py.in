@@ -64,7 +64,7 @@ def request(address, port, path, body=None, raw=False, extra=None):
             return response.status, None
         data = response.read(65537); check(len(data)<=65536, 'oversized synthetic response')
         return response.status, data if raw else json.loads(data)
-check(request('127.0.0.1',8443,'/nginx-health')[0] == 200, 'private HTTPS failed')
+check(request('127.0.0.1',8443,'/v1/models')[0] == 200, 'private HTTPS failed')
 status, obj = request(ip,443,'/v1/models?proof=synthetic')
 check(status==401 and obj['error']['type']=='authentication_error', 'port 443 answered a route family without a credential')
 status, obj = request(ip,443,'/v1/completions',{'model':model,'prompt':'synthetic'},extra={'Authorization':'Bearer '+cred})

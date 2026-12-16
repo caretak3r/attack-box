@@ -232,7 +232,7 @@ func run(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	target := fs.String("target", "https://127.0.0.1:8443", "loopback IP origin only")
 	model := fs.String("model", "qwen3:8b", "model advertised by the target (1-128 printable ASCII bytes)")
-	proxy := fs.Bool("proxy", false, "expect nginx to reject traversal and oversized requests before Go")
+	proxy := fs.Bool("proxy", false, "expect nginx to reject the traversal request before Go")
 	output := fs.String("output", "", "new JSONL manifest file (required)")
 	id := fs.String("run-id", "", "reproducible research label; default random")
 	commit := fs.String("commit", "", "12-hex commit; default git HEAD or run-id")
@@ -287,11 +287,11 @@ func run(args []string, stderr io.Writer) int {
 	defer cancel()
 	failed := 0
 	for _, s := range casesForModel(*model) {
-		if *proxy && (s.name == "traversal-path" || s.name == "oversized") {
+		// nginx answers the oversized body in the persona's JSON format; only
+		// the traversal rejection stays an nginx HTML page.
+		if *proxy && s.name == "traversal-path" {
 			s.proxyReject = true
-			if s.name == "traversal-path" {
-				s.status = http.StatusBadRequest
-			}
+			s.status = http.StatusBadRequest
 		}
 		r := execute(ctx, client, base, *id, *userAgent, s)
 		if !r.ResponseVerified {

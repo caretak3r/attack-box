@@ -22,7 +22,7 @@ docker run --rm -d --name "$name" --runtime runsc --network attackbox_external -
 created=true
 ready=false
 for _ in {1..30}; do
-    if curl -ksS --max-time 2 https://127.0.0.1:18443/nginx-health >/dev/null 2>&1; then ready=true; break; fi
+    if curl -ksS --max-time 2 -o /dev/null https://127.0.0.1:18443/v1/models; then ready=true; break; fi
     sleep .2
 done
 if [[ "$ready" != true ]]; then docker logs "$name" >&2; exit 1; fi
