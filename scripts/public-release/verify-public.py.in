@@ -44,6 +44,7 @@ def https_check():
 		raise RuntimeError('the host name ollama on 443 did not give the Ollama answer')
 	plain = [80, 1234, 3000, 4000, 8000, 8080, 8188, 8888, 11434]
 	local, keyed = {1234, 8000, 8080, 11434}, {3000, 4000}
+	single, unlisted = {8000, 8080}, {8188, 8888}  # vLLM and llama.cpp list one model; ComfyUI and Jupyter answer 404
 	for port in plain:
 		for _ in range(10):
 			try:
@@ -60,9 +61,9 @@ def https_check():
 		res = conn.getresponse()
 		payload = json.loads(res.read(65537)) if res.status == 200 else None
 		conn.close()
-		models = (payload if port == 8188 else payload.get('data', [])) if res.status == 200 else []
-		expected = 20 if port == 8188 else 1 if port == 8080 else 23 if port in local else 59
-		if (res.status != 401) if port in keyed else (res.status != 200 or len(models) != expected):
+		models = payload.get('data', []) if res.status == 200 else []
+		expected = 1 if port in single else 23 if port in local else 59
+		if (res.status != 401) if port in keyed else (res.status != 404) if port in unlisted else (res.status != 200 or len(models) != expected):
 			raise RuntimeError(f'unexpected plain HTTP result on port {port}: status={res.status}')
 	return dict(http=200, http2=True, tls=proto, trusted=True, leaf=pin, model='local-instruct-8b', plain_ports=plain, rules=ledger['rules'])
 
