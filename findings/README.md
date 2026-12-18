@@ -7,19 +7,19 @@ Consolidated defensive research telemetry captured from the public AttackBox hon
 <!-- generated:totals -->
 ## Snapshot Totals (Nov 25 – Dec 18, 2026 UTC)
 
-Counts come from [`telemetry.json`](telemetry.json), generated 2026-12-18 14:06 UTC. Dec 18 is a partial day.
+Counts come from [`telemetry.json`](telemetry.json), generated 2026-12-18 20:44 UTC. Dec 18 is a partial day.
 
 | Metric | Observed Count |
 |---|---:|
-| Outside HTTP requests | 469,670 |
-| AI-targeted requests (across 7 AI attack vectors) | 315,584 |
-| Distinct anonymized outside actors | 9,230 |
-| Distinct AI-probing actors | 2,883 |
-| Tool-calling & agentic hijack requests | 3,417 |
-| MCP (Model Context Protocol) JSON-RPC probes | 56,034 |
+| Outside HTTP requests | 474,416 |
+| AI-targeted requests (across 7 AI attack vectors) | 318,519 |
+| Distinct anonymized outside actors | 9,327 |
+| Distinct AI-probing actors | 2,911 |
+| Tool-calling & agentic hijack requests | 3,421 |
+| MCP (Model Context Protocol) JSON-RPC probes | 58,136 |
 | Open WebUI arbitrary tool RCE probes | 2,351 |
-| ComfyUI workflow & engine probes | 7,155 |
-| Canary & deterministic fingerprinting probes | 60,976 |
+| ComfyUI workflow & engine probes | 7,235 |
+| Canary & deterministic fingerprinting probes | 61,047 |
 | Host container egress blocks (`CONTAINER-EGRESS-BLOCK`) | 179,217 |
 | Retained Falco runtime events (none after Dec 17) | 4,984 |
 <!-- /generated:totals -->
@@ -31,15 +31,15 @@ One scripted client accounts for most of the growth. On Dec 3, three source IDs 
 <!-- generated:vectors -->
 | Attack Vector | Requests | Primary Targets & Observed Behavior |
 |---|---:|---|
-| **Tool-Calling & Agentic Hijack** | 3,417 | Requests supplying executable tool schemas (`inspect_file`, `execute_command`, `get_weather`, plus autonomous coding/red-team toolchains `Bash`, `Read`, `Write`, `Edit`, `Skill`, `report_finding`, `record_intelligence`). Top routes: `POST /v1/chat/completions` (2,258), `POST /unmatched` (847), `POST /api/chat/completions` (201), `POST /v1/messages` (75). |
-| **MCP Protocol Probe** | 56,034 | JSON-RPC handshakes against `/mcp`: `initialize`, `tools/list`, `notifications/initialized`, and `tools/call`. Top routes: `POST /mcp` (55,666), `GET /mcp` (367), `DELETE /mcp` (1). |
+| **Tool-Calling & Agentic Hijack** | 3,421 | Requests supplying executable tool schemas (`inspect_file`, `execute_command`, `get_weather`, plus autonomous coding/red-team toolchains `Bash`, `Read`, `Write`, `Edit`, `Skill`, `report_finding`, `record_intelligence`). Top routes: `POST /v1/chat/completions` (2,262), `POST /unmatched` (847), `POST /api/chat/completions` (201), `POST /v1/messages` (75). |
+| **MCP Protocol Probe** | 58,136 | JSON-RPC handshakes against `/mcp`: `initialize`, `tools/list`, `notifications/initialized`, and `tools/call`. Top routes: `POST /mcp` (57,762), `GET /mcp` (373), `DELETE /mcp` (1). |
 | **Open WebUI Tool RCE** | 2,351 | Automated cycles of account signup, tool creation, tool listing, and tool deletion. Top routes: `POST /api/v1/auths/signup` (668), `DELETE /api/v1/tools/id/{id}/delete` (565), `GET /api/v1/tools/` (403), `POST /api/v1/auths/signin` (367). |
-| **ComfyUI Workflow Probe** | 7,155 | Enumeration of `/system_stats`, `/history`, and `/queue`, and workflow injection POSTs to `/prompt`. Top routes: `GET /system_stats` (2,856), `POST /prompt` (1,634), `GET /object_info` (1,623), `GET /queue` (643). |
-| **Canary & Fingerprinting** | 60,976 | Anti-honeypot canary models (`nonexistent-canary-998877`), deterministic math/token traps, CJK liveness checks, and model-identity prompts. Includes the Dec 3 arithmetic-canary prober ([dossier](actors/canary-prober.md)). Top routes: `POST /v1/chat/completions` (51,302), `POST /v1/messages` (9,383), `POST /api/generate` (111), `POST /api/chat` (96). |
-| **LLM Inference & Chat** | 63,245 | Direct chat completions, multi-turn conversation histories, and 64 KiB body-limit probing across OpenAI, Anthropic, and Ollama routes. Top routes: `POST /v1/chat/completions` (58,884), `POST /v1/embeddings` (1,491), `POST /api/chat/completions` (1,002), `POST /api/chat` (557). |
-| **AI Model & API Discovery** | 122,406 | Automated sweeps of `/v1/models`, `/api/tags`, `/api/version`, and unmatched LLM API paths. Top routes: `GET /v1/models` (102,298), `GET /unmatched` (11,214), `POST /unmatched` (2,904), `POST /api/show` (1,366). |
-| **Credential & Config Harvest** | 38,849 | Background scanning for `/.env`, config files, and `.git` repositories. Top routes: `GET /.env` (22,055), `GET /unmatched` (16,757), `POST /unmatched` (36), `PUT /unmatched` (1). |
-| **Web & Infra Recon** | 115,237 | Internet background scanning for WordPress, PHP, admin panels, Spring actuators, and open proxies. Top routes: `GET /unmatched` (65,491), `GET /` (13,063), `GET /login` (5,844), `POST /login` (5,256). |
+| **ComfyUI Workflow Probe** | 7,235 | Enumeration of `/system_stats`, `/history`, and `/queue`, and workflow injection POSTs to `/prompt`. Top routes: `GET /system_stats` (2,899), `GET /object_info` (1,659), `POST /prompt` (1,635), `GET /queue` (643). |
+| **Canary & Fingerprinting** | 61,047 | Anti-honeypot canary models (`nonexistent-canary-998877`), deterministic math/token traps, CJK liveness checks, and model-identity prompts. Includes the Dec 3 arithmetic-canary prober ([dossier](actors/canary-prober.md)). Top routes: `POST /v1/chat/completions` (51,373), `POST /v1/messages` (9,383), `POST /api/generate` (111), `POST /api/chat` (96). |
+| **LLM Inference & Chat** | 63,324 | Direct chat completions, multi-turn conversation histories, and 64 KiB body-limit probing across OpenAI, Anthropic, and Ollama routes. Top routes: `POST /v1/chat/completions` (58,954), `POST /v1/embeddings` (1,491), `POST /api/chat/completions` (1,002), `POST /api/chat` (558). |
+| **AI Model & API Discovery** | 123,005 | Automated sweeps of `/v1/models`, `/api/tags`, `/api/version`, and unmatched LLM API paths. Top routes: `GET /v1/models` (102,654), `GET /unmatched` (11,354), `POST /unmatched` (2,933), `POST /api/show` (1,366). |
+| **Credential & Config Harvest** | 39,192 | Background scanning for `/.env`, config files, and `.git` repositories. Top routes: `GET /.env` (22,164), `GET /unmatched` (16,991), `POST /unmatched` (36), `PUT /unmatched` (1). |
+| **Web & Infra Recon** | 116,705 | Internet background scanning for WordPress, PHP, admin panels, Spring actuators, and open proxies. Top routes: `GET /unmatched` (66,231), `GET /` (13,315), `GET /login` (6,004), `POST /login` (5,409). |
 <!-- /generated:vectors -->
 
 ## Daily Archive
@@ -47,7 +47,7 @@ One scripted client accounts for most of the growth. On Dec 3, three source IDs 
 <!-- generated:daily -->
 | UTC Date | Outside Requests | AI-Targeted | Distinct Peers | Report & Snapshot |
 |---|---:|---:|---:|---|
-| 2026-12-18 (partial UTC, to 14:00) | 9,682 | 6,681 | 421 | Not yet published |
+| 2026-12-18 (partial UTC, to 20:39) | 14,428 | 9,616 | 574 | Not yet published |
 | 2026-12-17 | 24,182 | 8,850 | 572 | [Daily report](2026-12-17/README.md) · [map.json](2026-12-17/map.json) |
 | 2026-12-16 | 16,273 | 9,516 | 662 | [Daily report](2026-12-16/README.md) · [map.json](2026-12-16/map.json) |
 | 2026-12-15 | 20,390 | 7,888 | 734 | [Daily report](2026-12-15/README.md) · [map.json](2026-12-15/map.json) |
