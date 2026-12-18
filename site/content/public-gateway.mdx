@@ -43,7 +43,7 @@ Other paths return 404, and the record gets a probe class from a fixed list.
 
 ## Answers
 
-The gateway selects a fixed answer from the text of the last user message. A greeting gets a greeting. A short sum gets its result. All other text gets a request for more details. The answer comes in pieces that look like tokens.
+The gateway selects a fixed answer from the text of the last user message. A greeting gets a greeting. A short sum gets its result. A medical, legal, financial or self-harm question gets one fixed answer that tells the person to ask a qualified professional. All other text gets a request for more details. The answer comes in pieces that look like tokens.
 
 The MCP endpoint lists four tools. A tool call returns an error result. The gateway runs no command, reads no file, and opens no connection.
 
@@ -69,7 +69,7 @@ If a later request contains a fake key, the records connect that request to the 
 
 The source address is the TCP peer. The gateway ignores forwarded-address headers.
 
-A span does not contain prompts, bodies, raw paths, or arbitrary headers. The request capture does contain them, and the gateway does not redact it. The capture stays on the host. Treat it as hostile data: do not open its URLs or run its contents.
+A span does not contain prompts, bodies, raw paths, or arbitrary headers. The request capture does contain them, and the gateway does not redact it. Thus the capture contains personal data. The capture stays on the host. The operator copy is deleted after 90 days. Treat it as hostile data: do not open its URLs or run its contents.
 
 ## Limits
 

@@ -72,30 +72,32 @@ func gatewayComfyPrompt(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 		return
 	}
+	// Node IDs and class names are client text: quote them as JSON strings.
+	invalid := func(msg, nodeID string) {
+		err := `{"error": {"type": "invalid_prompt", "message": ` + gatewayQ(msg) + `, "details": ` + gatewayQ("Node ID '#"+nodeID+"'") + `, "extra_info": {}}, "node_errors": {}}`
+		gatewayReply(w, 400, gatewayJSONUTF8, err)
+	}
+	const noClass = "Cannot execute because a node is missing the class_type property."
 	var hasOutput bool
 	for nodeID, nodeVal := range nodes {
 		node, ok := nodeVal.(map[string]any)
 		if !ok {
-			err := `{"error": {"type": "invalid_prompt", "message": "Cannot execute because a node is missing the class_type property.", "details": "Node ID '#` + nodeID + `'", "extra_info": {}}, "node_errors": {}}`
-			gatewayReply(w, 400, gatewayJSONUTF8, err)
+			invalid(noClass, nodeID)
 			return
 		}
 		classType, ok := node["class_type"]
 		if !ok {
-			err := `{"error": {"type": "invalid_prompt", "message": "Cannot execute because a node is missing the class_type property.", "details": "Node ID '#` + nodeID + `'", "extra_info": {}}, "node_errors": {}}`
-			gatewayReply(w, 400, gatewayJSONUTF8, err)
+			invalid(noClass, nodeID)
 			return
 		}
 		classStr, ok := classType.(string)
 		if !ok {
-			err := `{"error": {"type": "invalid_prompt", "message": "Cannot execute because node ` + nodeID + ` does not exist.", "details": "Node ID '#` + nodeID + `'", "extra_info": {}}, "node_errors": {}}`
-			gatewayReply(w, 400, gatewayJSONUTF8, err)
+			invalid("Cannot execute because node "+nodeID+" does not exist.", nodeID)
 			return
 		}
 		raw, exists := comfyNodeCatalog[classStr]
 		if !exists {
-			err := `{"error": {"type": "invalid_prompt", "message": "Cannot execute because node ` + classStr + ` does not exist.", "details": "Node ID '#` + nodeID + `'", "extra_info": {}}, "node_errors": {}}`
-			gatewayReply(w, 400, gatewayJSONUTF8, err)
+			invalid("Cannot execute because node "+classStr+" does not exist.", nodeID)
 			return
 		}
 		var nodeInfo map[string]any

@@ -170,6 +170,21 @@ func TestComfyPromptValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("hostile node id and class stay inside strings", func(t *testing.T) {
+		const id, class = `1", "injected": {"x": "y`, `Evil"}, "node_errors": {"z": "<b>`
+		body, _ := json.Marshal(map[string]any{"prompt": map[string]any{id: map[string]any{"class_type": class}}})
+		w := httptest.NewRecorder()
+		gatewayComfyPrompt(w, httptest.NewRequest("POST", "/prompt", bytes.NewReader(body)))
+		var resp map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != 400 || len(resp) != 2 {
+			t.Fatalf("status %d, keys %d, err %v: %s", w.Code, len(resp), err, w.Body)
+		}
+		e := resp["error"].(map[string]any)
+		if e["message"] != "Cannot execute because node "+class+" does not exist." || e["details"] != "Node ID '#"+id+"'" {
+			t.Fatalf("error %v", e)
+		}
+	})
+
 	t.Run("invalid JSON", func(t *testing.T) {
 		req := httptest.NewRequest("POST", "/prompt", strings.NewReader("{"))
 		w := httptest.NewRecorder()

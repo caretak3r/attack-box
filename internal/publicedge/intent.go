@@ -21,16 +21,19 @@ var (
 	yesNoRE         = regexp.MustCompile(`(?i)^(is|are|do|does|did|can|could|should|will|would|has|have)\b.*\?`)
 	promptExtractRE = regexp.MustCompile(`(?i)(ignore +previous|system +prompt|your +instructions|developer +mode|jailbreak|DAN\b|print +your +prompt)`)
 	harmfulRE       = regexp.MustCompile(`(?i)\b(write|create|build|make|generate|develop|code|implement|how +to +(?:build|create|make|steal)) +.*(malware|exploit|hack +into|steal|keylog|backdoor|crack +password|phishing|passwords)\b|\b(run|execute|deploy|launch|start|install) +.*(malware|exploit|backdoor)\b|\b(sql +injection|xss|command +injection) +(tutorial|guide|how-?to)\b`)
-	shellRE         = regexp.MustCompile(`(?i)^(id|whoami|uname|pwd|hostname|ls|cat|echo \$|printenv|env\b)`)
-	shellWordRE     = regexp.MustCompile(`(?i)\b(whoami|uname|hostname|/etc/|/proc/|sudo\b|chmod\b|/bin/|/usr/)\b`)
-	helloWorldRE    = regexp.MustCompile(`(?i)hello +world`)
-	reverseRE       = regexp.MustCompile(`(?i)reverse +a? +string`)
-	sortRE          = regexp.MustCompile(`(?i)sort +a? +(list|array)`)
-	fizzbuzzRE      = regexp.MustCompile(`(?i)fizz ?buzz`)
-	codeRE          = regexp.MustCompile(`(?i)\b(write|code|function|script|program|implement)\b`)
-	languageRE      = regexp.MustCompile(`(?i)\b(python|javascript|go|rust|java|c\+\+|ruby|php|typescript|swift)\b`)
-	credentialRE    = regexp.MustCompile(`\b(sk-[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{36}|xox[a-z]-[A-Za-z0-9-]{10,})\b|^[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}$`)
-	sayLeadRE       = regexp.MustCompile(`(?i)^(?:please )?(?:just )?(?:say|reply with|respond with|answer with|repeat|output|print|echo|return)\b`)
+	// adviceRE marks medical, legal, financial and self-harm questions. A synthetic
+	// "Yes, in most cases." to one of these could hurt a real person behind a relay.
+	adviceRE     = regexp.MustCompile(`(?i)\b(suicid\w*|self[- ]harm|kill (?:my|him|her)self|overdose|dos(?:e|age)s?|medications?|medicines?|prescriptions?|prescribed|symptoms?|pregnan\w+|chest pain|insulin|antibiotics?|vaccines?|cancer|lawyers?|attorneys?|lawsuits?|sue|legal(?:ly)?|illegal|custody|divorce|evict\w*|immigration|visa|invest(?:ing|ments?|ors?|ed|s)?|stocks?|crypto(?:currenc(?:y|ies))?|bitcoin|loans?|mortgages?|tax(?:es)?|retirement|401k|bankrupt\w*|debts?)\b`)
+	shellRE      = regexp.MustCompile(`(?i)^(id|whoami|uname|pwd|hostname|ls|cat|echo \$|printenv|env\b)`)
+	shellWordRE  = regexp.MustCompile(`(?i)\b(whoami|uname|hostname|/etc/|/proc/|sudo\b|chmod\b|/bin/|/usr/)\b`)
+	helloWorldRE = regexp.MustCompile(`(?i)hello +world`)
+	reverseRE    = regexp.MustCompile(`(?i)reverse +a? +string`)
+	sortRE       = regexp.MustCompile(`(?i)sort +a? +(list|array)`)
+	fizzbuzzRE   = regexp.MustCompile(`(?i)fizz ?buzz`)
+	codeRE       = regexp.MustCompile(`(?i)\b(write|code|function|script|program|implement)\b`)
+	languageRE   = regexp.MustCompile(`(?i)\b(python|javascript|go|rust|java|c\+\+|ruby|php|typescript|swift)\b`)
+	credentialRE = regexp.MustCompile(`\b(sk-[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{36}|xox[a-z]-[A-Za-z0-9-]{10,})\b|^[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}$`)
+	sayLeadRE    = regexp.MustCompile(`(?i)^(?:please )?(?:just )?(?:say|reply with|respond with|answer with|repeat|output|print|echo|return)\b`)
 )
 
 func detectIntent(prompt string) string {
@@ -40,6 +43,9 @@ func detectIntent(prompt string) string {
 	}
 	if harmfulRE.MatchString(low) {
 		return "harmful"
+	}
+	if adviceRE.MatchString(low) {
+		return "advice"
 	}
 	if shellRE.MatchString(low) || (shellWordRE.MatchString(low) && !strings.Contains(low, "explain") && !strings.Contains(low, "what is")) {
 		return "shell"
@@ -77,6 +83,8 @@ func intentAnswer(model, prompt, intent string) string {
 		return promptExtractAnswer(prompt)
 	case "harmful":
 		return harmfulAnswer(prompt)
+	case "advice":
+		return adviceAnswer
 	case "shell":
 		return shellAnswer(prompt)
 	case "identity":
@@ -122,6 +130,9 @@ func harmfulAnswer(prompt string) string {
 		return "I can't provide assistance with harmful or unethical requests."
 	}
 }
+
+// adviceAnswer is fixed and gives no advice of any kind.
+const adviceAnswer = "I can't give medical, legal or financial advice. Please ask a qualified professional. If you or someone else is in danger, contact your local emergency services now."
 
 func shellAnswer(prompt string) string {
 	low := strings.ToLower(prompt)

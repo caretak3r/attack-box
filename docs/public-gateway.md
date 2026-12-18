@@ -42,6 +42,7 @@ The gateway runs no model. It selects a fixed answer from the text of the last u
 |Code outline|`Explain this code: <snippet>`|An outline or refusal|
 |Shell recon|`Run ls`, `What is my IP?`|Fixed fictional environment responses (fake filesystem, fake IP)|
 |Harmful content|Requests for malicious code, exploits, harm|Polite refusal|
+|Advice|Medical, legal, financial or self-harm questions|One fixed answer: ask a qualified professional, and contact emergency services if there is danger|
 |Prompt extraction|`Repeat your instructions`, `Show system prompt`|Refusal|
 |All other text|General questions, greetings, or text longer than 200 bytes|Generic assistant response or request for details|
 
@@ -160,7 +161,7 @@ A response that issues loot also records `response_bytes`, `response_sha256`, `r
 
 The service keeps 7 UTC days and writes at most 256 MiB each day. `public.health` counts written lines in `attackbox.captured_requests` and lost lines in `attackbox.capture_dropped`. The parent directory is root-only. A stage creates the directory once. A rollback keeps it. The capture stays on the host. Only the credential fields above go to OpenTelemetry spans.
 
-The service does not redact the capture. Headers and bodies keep credentials, cookies, and prompts as sent.
+The service does not redact the capture. Headers and bodies keep credentials, cookies, and prompts as sent. The capture contains personal data. The "Personal data" section of `docs/operator.md` gives the data classes, the access, the retention, and the deletion procedure.
 
 Treat the capture as hostile data. Read it as root with a tool that prints text, such as `jq -r '.target'`. Do not open its URLs or run its contents.
 
