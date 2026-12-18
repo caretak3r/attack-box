@@ -34,9 +34,12 @@ var countCorpus = []countCase{
 	{"marker in cookie", "Cookie: sid=[redacted]", 0},
 	{"marker in non-credential field", `{"note":"[redacted]","other":"[redacted:hmac256:0123456789abcdef]"}`, 0},
 	{"canary kept", "token=" + canaries()[0], 0},
+	{"no tld", "user@localhost and a@b", 0},
 
 	// one credential, one rule each
 	{"json string", `{"password":"hunter2"}`, 1},
+	{"email", "mail ana@example.com now", 1},
+	{"email after json escape", `{"t":"x\nana@example.com"}`, 1},
 	{"json number", `{"password":12,"n":3}`, 1},
 	{"json bare word", `{"password": hunter2 }`, 1},
 	{"json escaped string", `{"content":"{\"password\":\"p4ss\"}"}`, 1},
@@ -138,6 +141,7 @@ func TestScrubCountIgnoresInputMarkers(t *testing.T) {
 // redactionDigests maps RedactionVersion to the digest of redactionDigest.
 var redactionDigests = map[int]string{
 	1: "879812b0f2648434112abbbe30dedf108457bdd0803b5b2b2cfb400ea8a3d0a4",
+	2: "0c187df2b466618424f56b067acc66ce337aa4a5057463dab925245986c28602",
 }
 
 // redactionPinCorpus is the input of the redaction pin. It is private to the
@@ -196,6 +200,8 @@ var redactionPinCorpus = []string{
 	"Authorization: Bearer abc\n" + `{"password":"hunter2"}` + "\nuse sk-proj-abcdefgh1234",
 	`{"password":"hunter2","token":"[redacted]"}`,
 	`{"password":"[redacted]hunter2"}`,
+	`{"email":"ana.b+x@mail.example.com","note":"write to ops@example.org\nor ann@example.net"}`,
+	"fetch https://deploy:dpl-0123456789abcdef0123@registry.internal/edge",
 }
 
 // redactionDigest hashes the scrubber output and count for the pin corpus,

@@ -4,8 +4,9 @@
 // nested in a string), form/query/env/YAML pairs (bare or quoted),
 // Authorization lines, Bearer/Basic values, sk- keys, cookies, URL userinfo
 // passwords (also network-path //user:pass@), PEM private-key blocks,
-// folded header lines, Digest auth-params and quoted cookies. Exact decoy
-// canary shapes stay visible so their reuse is detectable.
+// folded header lines, Digest auth-params and quoted cookies. Email
+// addresses are personal data, so they get the same marker and fingerprint.
+// Exact decoy canary shapes stay visible so their reuse is detectable.
 //
 // Known limits, by design:
 //   - Free-text secrets with no name, scheme or known shape are not detected.
@@ -19,6 +20,8 @@
 //     literals are.
 //   - "Bearer" and "BEARER" always mark a credential; lowercase "bearer"
 //     needs a token-like value so prose survives.
+//   - Email addresses need an ASCII local part and a dotted domain with a
+//     letter TLD; obfuscated forms ("a at b dot com") and IDN domains are kept.
 //   - Fingerprints cover the JSON-unescaped value without its auth scheme;
 //     there is no percent-decoding, so encoded and raw forms of one secret
 //     get different fingerprints.
@@ -206,6 +209,8 @@ var (
 	authLineRe = regexp.MustCompile(`(?i)\b((?:proxy-)?authori[sz]ation)[ \t]*[:=]` + fold + `*(?:(bearer|basic|digest|token|negotiate|ntlm|hoba|mutual|vapid|scram-sha-1|scram-sha-256|aws4-hmac-sha256)` + fold + `+)?(` + authParams + `|(?:[^\s"'\\]|\\[^"nrt])+)`)
 	cookieRe   = regexp.MustCompile(`(?i)\b((?:set-)?cookie)[ \t]*[:=][ \t]*((?:="[^"\r\n\\;]*"|=\\"[^"\\\r\n;]*\\"|[^\r\n"\\]|\\[^"nrt]|\r?\n[ \t]|\\r\\n[ \t]|\\n[ \t])+)`)
 	userinfoRe = regexp.MustCompile(`(?i)((?:\b[a-z][a-z0-9+.-]*:)?//)([^/\s:@"'<>\\]*):((?:[^/\s@"'<>\\]|\\[^"nrt])+)@`)
+	// The prefix group keeps a JSON escape such as \n out of the local part.
+	emailRe = regexp.MustCompile(`(^|\\[nrt]|[^A-Za-z0-9._%+\\-])([A-Za-z0-9._%+-]{1,64})@((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24})\b`)
 )
 
 // isBasicCredential reports whether v decodes to "user:password" (the user
@@ -256,7 +261,7 @@ func Scrub(s string, fp Fingerprinter) string {
 
 // RedactionVersion names the redaction behavior of Scrub. Raise it, and the
 // digest in its pin test, when a rule changes what the scrubber writes.
-const RedactionVersion = 1
+const RedactionVersion = 2
 
 // ScrubCount is Scrub plus the number of replacements it made, literal
 // "[redacted]" markers included. Marker text that the input already held is
@@ -361,6 +366,14 @@ func ScrubCount(s string, fp Fingerprinter) (string, int) {
 			return sub[0]
 		}
 		return sub[1] + mark(sub[2])
+	})
+	// Last, so a userinfo password before "@host.tld" is already a marker;
+	// a canary in userinfo position stays visible.
+	s = replaceSub(emailRe, s, func(sub []string) string {
+		if keep(sub[2]) {
+			return sub[0]
+		}
+		return sub[1] + mark(sub[2]+"@"+sub[3])
 	})
 	return s, n
 }
