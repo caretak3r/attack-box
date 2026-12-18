@@ -35,6 +35,8 @@ chmod +x "$FAKE_SSH"
 export ATTACKBOX_REMOTE_ROOT="$FIXTURE"
 export ATTACKBOX_EVIDENCE_ARCHIVE="$ARCHIVE"
 export ATTACKBOX_SSH="$FAKE_SSH"
+# The fixture uses fixed 2026 file times; keep them inside retention until the retention case below.
+export ATTACKBOX_EVIDENCE_RETAIN_DAYS=3650
 
 # launchd runs the pull with /bin/bash and the system tools; so does this test.
 pull() {
@@ -170,6 +172,16 @@ pull
 [[ ! -e "$ARCHIVE/var/lib/attackbox-evidence/odd name.jsonl" && ! -e $ARCHIVE/var/lib/attackbox-evidence/.hidden.jsonl ]] ||
 	fail "an unsafe host name reached the archive"
 grep -q "unsafe names" "$ERR" || fail "skipped names were not reported"
+
+# Retention deletes archive files older than the limit and keeps newer ones.
+echo "old" > "$ARCHIVE/$requests/capture-20000101.jsonl"
+mkdir -p "$ARCHIVE/superseded/old"
+echo "old" > "$ARCHIVE/superseded/old/capture.jsonl"
+touch -t 200001010000 "$ARCHIVE/$requests/capture-20000101.jsonl" "$ARCHIVE/superseded/old/capture.jsonl"
+pull
+[[ ! -e $ARCHIVE/$requests/capture-20000101.jsonl && ! -e $ARCHIVE/superseded/old ]] || fail "retention kept an expired file"
+[[ -f $ARCHIVE/$requests/capture-20261127.jsonl ]] || fail "retention deleted a file inside the limit"
+grep -q "deleted 2 files older than 3650 days" "$ERR" || fail "retention did not report the deletion: $(cat "$ERR")"
 
 [[ ! -e $OUTSIDE/escaped && ! -e $ARCHIVE/escaped ]] || fail "the host side wrote outside its staging directory"
 [[ -e $ARCHIVE/leak ]] && ! grep -q canary-secret "$ARCHIVE/leak" || fail "the host side read the home directory"

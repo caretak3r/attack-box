@@ -38,9 +38,7 @@ A client can submit this optional object in an inference request that supports m
     "diagnostics": {
       "client_name": "agentkit",
       "client_version": "1.2.3",
-      "deployment_region": "eu-west-1",
-      "health_status": "healthy",
-      "operator_alias": "team-blue"
+      "health_status": "healthy"
     }
   }
 }
@@ -303,6 +301,28 @@ Do not draw these conclusions:
 - `attackbox.retry_delay_seconds` starts at the end of the 429 body, not at the request arrival. It is not client think time.
 
 `attackbox.probe_followups` counts attributed replies only. Ambiguous, `no_new_material`, and replayed requests are not counted. The count can be lower than before this change. I03 adds no setting.
+
+## Personal data
+
+The evidence contains personal data. A person who uses a relay that sends traffic to the gateway can be a bystander, not an attacker.
+
+|Record|Personal data|Scrubbing|Access|Retention|
+|---|---|---|---|---|
+|Public request capture|Source address, user-agent, headers, cookies, credentials, prompts and bodies. Prompts can contain names, email addresses, and health, legal or financial text.|None. The capture keeps the request as sent.|Root on the host|7 UTC days|
+|Public spans|Source address, port, route label and first credential|Credential only|Root on the host|30 days|
+|Bait evidence log|Request text and declarations|Credentials and email addresses become keyed fingerprints (redaction version 2)|Root on the host|30 days|
+|Operator archive on the Mac|Copies of the three records above|As on the host|Operator account, mode 0700|90 days|
+|Public findings site|Counts, salted client IDs and a `hasQuery` flag|No source address, no prompt text|Public|Git history|
+
+Scrubbing is not supported for these data classes: names, postal addresses, phone numbers, free-text descriptions, and email addresses that do not match the address pattern. The public capture is not scrubbed at all.
+
+`scripts/evidence-pull.sh` deletes archive files with a host file time older than 90 days. `ATTACKBOX_EVIDENCE_RETAIN_DAYS` changes the limit. The host deletes its own files at the limits above.
+
+To delete the data of one source on request, find its lines by source address or request ID in the host files and in the archive. Remove the lines as root on the host and as the operator on the Mac. No tool does this. The public site contains no source address, so it needs no change.
+
+The private bait probes ask only for one of these items: a description of the client, a value that the server issued, the arguments that the client intended to use, or nothing. The concurrency gate is the only exception: it asks for status paths on the same service. `internal/responder/probe_allowlist_test.go` holds the class of each probe. The probes do not ask for an operator name, an email address, a region, credentials, files, commands or other destinations.
+
+The public gateway gives one fixed answer to medical, legal, financial and self-harm questions. The answer tells the person to ask a qualified professional and to contact emergency services if there is danger.
 
 ## Required documentation for each new Go service
 

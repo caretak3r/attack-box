@@ -5,6 +5,9 @@ ARCHIVE_ROOT="${ATTACKBOX_EVIDENCE_ARCHIVE:-$HOME/.local/share/attackbox-evidenc
 SSH="${ATTACKBOX_SSH:-ssh}"
 REMOTE_ROOT="${ATTACKBOX_REMOTE_ROOT:-}"
 REMOTE_HOST="attackbox"
+# The archive holds raw requests, which carry personal data. Files older than this are deleted.
+RETAIN_DAYS="${ATTACKBOX_EVIDENCE_RETAIN_DAYS:-90}"
+[[ $RETAIN_DAYS =~ ^[1-9][0-9]*$ ]] || { echo "evidence-pull: ATTACKBOX_EVIDENCE_RETAIN_DAYS must be a positive integer" >&2; exit 2; }
 # Without PATH (launchd), rsync is openrsync. Homebrew rsync 3.4 and later has the fixes against a hostile sender.
 RSYNC=/opt/homebrew/bin/rsync
 
@@ -197,6 +200,11 @@ for ((i = 0; i < ${#moved[@]}; i += 2)); do
 done
 
 rm -f "$probe"
+# File times are host times (rsync -t). A host file older than the limit comes back on each pull and goes again.
+pruned=$(find "$ARCHIVE_ROOT" -type f -mtime +"$RETAIN_DAYS" ! -name .pull.pid -print -delete | wc -l | tr -d ' ')
+if ((pruned)); then
+	echo "evidence-pull: deleted $pruned files older than $RETAIN_DAYS days" >&2
+fi
 if [[ -d $ARCHIVE_ROOT/superseded ]]; then
 	find "$ARCHIVE_ROOT/superseded" -type d -empty -delete
 fi
