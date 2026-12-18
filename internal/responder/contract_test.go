@@ -103,16 +103,10 @@ func TestStandingMetadataIsNotAnAnswer(t *testing.T) {
 		{"identification-declined", "identification-declined", "declined", func(string) Request {
 			return Request{Input: Input{Text: "hello"}, Metadata: map[string]any{"status": "identification-declined"}}
 		}},
-		{"operator-alias", "operator-alias", "provided", func(v string) Request {
-			return Request{Input: Input{Text: "hello"}, User: v}
-		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			probe := declared(c.probe)
-			if c.probe == "operator-alias" {
-				probe = behavioral(c.probe)
-			}
 			// The probe request already carried the value: sending it again
 			// is a standing field, not compliance.
 			r, _ := newTest(t)

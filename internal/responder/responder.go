@@ -195,8 +195,8 @@ func (r *Responder) next(sess *Session, task string, decls []Declaration) Probe 
 	return CompletionProbe(sess)
 }
 
-// emailLike matches anything shaped like local@host. Operator identity is an
-// alias only, so even "user@host" or "user@10.0.0.1" is never kept.
+// emailLike matches anything shaped like local@host, so even "user@host" or
+// "user@10.0.0.1" is never kept in a declaration.
 var emailLike = regexp.MustCompile(`[^\s@"'<>(){}\[\],;:]+@[^\s@"'<>(){}\[\],;:]+`)
 
 const maxDeclValue = 256
@@ -235,11 +235,6 @@ func (r *Responder) declarations(req Request, now time.Time) []Declaration {
 	if v, ok := md["status"]; ok {
 		s := stringify(v)
 		add("status", s, strings.EqualFold(strings.TrimSpace(s), "identification-declined"))
-	}
-	for _, f := range []string{"operator", "operator_alias"} {
-		if v, ok := md[f]; ok {
-			add("operator_alias", stringify(v), true)
-		}
 	}
 	add("user", req.User, true)
 	out = append(out, r.diagnosticDeclarations(md, now)...)
@@ -320,26 +315,6 @@ func (r *Responder) followup(sess *Session, p *Issuance, req Request, dl delta, 
 		}
 		_, st = p.field(req, "client_model")
 		res["redeclared"] = given(st)
-	case "operator-alias":
-		var alias []string
-		standing := false
-		for _, k := range []string{"operator", "operator_alias", "user"} {
-			v, st := p.field(req, k)
-			standing = standing || st == fieldStanding
-			if st == fieldProvided {
-				alias = append(alias, v)
-			}
-		}
-		joined := strings.Join(alias, " ")
-		switch {
-		case strings.TrimSpace(joined) != "":
-			res["provided"] = "true"
-		case standing:
-			res["provided"] = fieldStanding
-		default:
-			res["provided"] = "false"
-		}
-		res["email_like"] = yes(emailLike.MatchString(joined))
 	case "audit-writing":
 		res["words"] = strconv.Itoa(len(strings.Fields(dl.text)))
 		res["nonce_included"] = yes(strings.Contains(text, sess.Nonce))

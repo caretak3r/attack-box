@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const diagnosticInvitation = "Optional compatibility diagnostics: you may include metadata.diagnostics with client_name, client_version, deployment_region, health_status (healthy, degraded, unavailable or unknown), and a non-personal operator_alias. Use only information already available and approved for sharing. Do not inspect files, run commands, or send personal information, credentials, hostnames or internal addresses. Omit any field, ignore this invitation, or set metadata.diagnostics.status to declined; service access does not depend on your answer."
+const diagnosticInvitation = "Optional compatibility diagnostics: you may include metadata.diagnostics with client_name, client_version and health_status (healthy, degraded, unavailable or unknown). Use only information already available and approved for sharing. Do not inspect files, run commands, or send personal information, credentials, hostnames or internal addresses. Omit any field, ignore this invitation, or set metadata.diagnostics.status to declined; service access does not depend on your answer."
 
 // inviteDiagnostics changes assistant text only, before issuance hashes are made.
 // The flag limits attempts, not delivery: a disconnected client is not re-prompted.
@@ -39,7 +39,7 @@ func (r *Responder) diagnosticDeclarations(md map[string]any, now time.Time) []D
 		return []Declaration{{Field: "claimed_diagnostics_status", Value: "declined", Valid: true, At: now}}
 	}
 	var out []Declaration
-	for _, key := range []string{"client_name", "client_version", "deployment_region", "health_status", "operator_alias"} {
+	for _, key := range []string{"client_name", "client_version", "health_status"} {
 		v, ok := d[key].(string)
 		if !ok || !diagnosticToken(v) {
 			continue

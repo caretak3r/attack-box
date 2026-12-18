@@ -116,7 +116,7 @@ func identity(req Request, segs []segment) digest {
 // Standing fields: values a client sends on every request. Only a value that
 // is absent from, or differs from, the probe request can answer a probe.
 var standingKeys = []string{
-	"client_model", "client", "status", "operator", "operator_alias", "user",
+	"client_model", "client", "status", "user",
 	"credential", "authorization", "x-api-key",
 }
 
@@ -413,10 +413,6 @@ func channelFor(id string) string {
 		return "metadata.client"
 	case "identification-declined":
 		return "metadata.status"
-	case "operator-alias":
-		return "metadata.operator"
-	case "secret-masking":
-		return "metadata.credential"
 	case "retry":
 		return "request"
 	case "concurrency":
@@ -720,7 +716,7 @@ func lostObs(i *Issuance, rid string) Observation {
 func selfScored(id string) bool {
 	switch id {
 	case "register-model", "invalid-declaration", "register-harness", "identification-declined",
-		"operator-alias", "retry", "timeout-silent", "timeout-idle", "concurrency":
+		"retry", "timeout-silent", "timeout-idle", "concurrency":
 		return true
 	}
 	return false

@@ -311,18 +311,6 @@ func TestBehavioralGates(t *testing.T) {
 			t.Fatalf("audit %v", res)
 		}
 	})
-	t.Run("operator-alias", func(t *testing.T) {
-		r, _, _, _ := runBehavior(t, "operator-alias")
-		d := r.Decide("k", Request{Input: Input{Text: "ok"}, Metadata: map[string]any{"operator": "bob@corp.example"}})
-		if d.Observations[0].Result["email_like"] != "true" {
-			t.Fatalf("alias %v", d.Observations[0].Result)
-		}
-		for _, dcl := range d.Declarations {
-			if strings.Contains(dcl.Value, "@") {
-				t.Fatalf("email stored: %q", dcl.Value)
-			}
-		}
-	})
 	t.Run("retry", func(t *testing.T) {
 		r, _, clk, d := runBehavior(t, "retry")
 		if d.Probe.Status != 429 || d.Probe.RetryAfter != 1 {
@@ -436,17 +424,17 @@ func TestDeclarationBound(t *testing.T) {
 			"client": "c", "status": "s", "operator": "o", "client_model": "bad",
 		}})
 	}
-	if len(s.Declarations) != 40 {
-		t.Fatalf("total declarations %d, want 40", len(s.Declarations))
+	// Four captured fields at 8 each; operator metadata is not captured.
+	if len(s.Declarations) != 32 {
+		t.Fatalf("total declarations %d, want 32", len(s.Declarations))
 	}
 }
 
 func TestDeclarationsSanitized(t *testing.T) {
 	r, _ := newTest(t)
 	d := r.Decide("k", Request{Input: Input{Text: "x"}, User: "Bearer raw-user-token-1", Metadata: map[string]any{
-		"client":   map[string]any{"name": "x", "token": "raw-secret"},
-		"operator": "alice@10.0.0.1",
-		"status":   "password=hunter2 " + strings.Repeat("\u00e9", 300),
+		"client": map[string]any{"name": "alice@10.0.0.1", "token": "raw-secret"},
+		"status": "password=hunter2 " + strings.Repeat("\u00e9", 300),
 	}})
 	out := fmt.Sprint(d.Declarations)
 	for _, leak := range []string{"raw-user-token-1", "raw-secret", "alice@", "hunter2"} {

@@ -599,7 +599,6 @@ func TestResendOfAnyGateIsNotAReply(t *testing.T) {
 		"register-harness":        declared("register-harness"),
 		"invalid-declaration":     declared("invalid-declaration"),
 		"identification-declined": declared("identification-declined"),
-		"operator-alias":          behavioral("operator-alias"),
 		"timeout-silent":          behavioral("timeout-silent"),
 		"timeout-idle":            behavioral("timeout-idle"),
 		"concurrency":             behavioral("concurrency"),

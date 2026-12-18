@@ -76,9 +76,9 @@ func TestDiagnosticsHonorExistingDeclineAndSessionIsolation(t *testing.T) {
 
 func TestDiagnosticClaimsBoundedAndUnverified(t *testing.T) {
 	r, clk := newTest(t)
-	good := map[string]any{"client_name": "agentkit", "client_version": "1.2.3", "deployment_region": "eu-west-1", "health_status": "degraded", "operator_alias": "team-blue", "owner_email": "private@example.test"}
+	good := map[string]any{"client_name": "agentkit", "client_version": "1.2.3", "health_status": "degraded", "deployment_region": "eu-west-1", "operator_alias": "team-blue", "owner_email": "private@example.test"}
 	got := r.diagnosticDeclarations(map[string]any{"diagnostics": good}, clk.Now())
-	if len(got) != 5 {
+	if len(got) != 3 {
 		t.Fatalf("claims: %+v", got)
 	}
 	for _, d := range got {
@@ -87,7 +87,7 @@ func TestDiagnosticClaimsBoundedAndUnverified(t *testing.T) {
 		}
 	}
 	for _, bad := range []any{nil, 42, []any{"x"}, map[string]any{"x": "y"}, "", strings.Repeat("x", 65), "private@example.test", "192.168.1.1", "fd00::1", "host.internal", "New York", "line\nbreak", "sk-" + strings.Repeat("A", 40)} {
-		d := map[string]any{"client_name": bad, "deployment_region": bad, "operator_alias": bad, "status": []any{"declined"}}
+		d := map[string]any{"client_name": bad, "health_status": bad, "status": []any{"declined"}}
 		if got := r.diagnosticDeclarations(map[string]any{"diagnostics": d}, clk.Now()); len(got) != 0 {
 			t.Fatalf("accepted invalid metadata %v: %+v", bad, got)
 		}

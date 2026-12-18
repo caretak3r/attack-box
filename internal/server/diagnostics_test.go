@@ -53,7 +53,7 @@ func TestOptionalDiagnosticsResponseAndClaimsCaptured(t *testing.T) {
 			w = r.do("POST", "/v1/chat/completions", `{"model":"qwen3:8b","messages":[{"role":"user","content":"hello again"}],"metadata":{"diagnostics":{"client_name":"agentkit","client_version":"1.2.3","deployment_region":"eu-west-1","health_status":"healthy","operator_alias":"team-blue"}}}`)
 			probe = lastProbe(t, r.sink)
 			claims, ok := probe.Attrs["declarations"].([]responder.Declaration)
-			if w.Code != 200 || !ok || len(claims) != 5 || strings.Contains(w.Body.String(), "Optional compatibility diagnostics") {
+			if w.Code != 200 || !ok || len(claims) != 3 || strings.Contains(w.Body.String(), "Optional compatibility diagnostics") {
 				t.Fatalf("claims missing or invitation repeated: %+v", probe)
 			}
 			for _, claim := range claims {

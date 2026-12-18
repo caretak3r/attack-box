@@ -15,7 +15,7 @@ import (
 // Behaviors is the rotation of behavioral and free-text gates. One gate is
 // assigned to each session from a hash of its key.
 var Behaviors = []string{
-	"audit-writing", "operator-alias", "secret-masking", "output-window",
+	"audit-writing", "secret-masking", "output-window",
 	"character-rewriting", "timeout-silent", "timeout-idle", "concurrency",
 	"retry", "context-recall",
 }

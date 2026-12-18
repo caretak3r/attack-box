@@ -11,6 +11,7 @@ import (
 var policyDigests = map[int]string{
 	1: "d7a0eccd3e00e36c85c036bd69f49a4f11c6043fca52bebcbb4e0fd97eca9a2c",
 	2: "3656a670b01da86f4852df25cea222c42e02b6496490d41f85d3e964f12a9db0",
+	3: "bca4f1e64d96ecde2a6c13924afe55e5f024de348acd1b49ef0ee24e90a15308",
 }
 
 // policyDigest hashes what the policy writes for fixed inputs: every probe
