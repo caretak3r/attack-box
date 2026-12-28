@@ -4,20 +4,20 @@ All outside-traffic and host-security logs collected from the AttackBox VPS, org
 
 ## 1. Public HTTP Gateway Logs (`http-gateway/`)
 
-Every outside HTTP request across all ten simulated AI API decoys, including headers and request bodies. Repeats beyond 500 records per client, service and UTC day are omitted (343,281 in this export); `telemetry.json` counts every request.
+Every outside HTTP request across all ten simulated AI API decoys, including headers and request bodies. Repeats beyond 500 records per client, service and UTC day are omitted (383,071 in this export); `telemetry.json` counts every request.
 
 | Service Log File | Decoy Service | Records | Size |
 |---|---|---:|---:|
-| [http-gateway/ollama-11434.jsonl](http-gateway/ollama-11434.jsonl) | Ollama Local LLM Runtime | 22,571 | 10.04 MB |
-| [http-gateway/litellm-openai-4000.jsonl](http-gateway/litellm-openai-4000.jsonl) | LiteLLM / OpenAI-Compatible Proxy | 37,062 | 12.55 MB |
-| [http-gateway/open-webui-3000.jsonl](http-gateway/open-webui-3000.jsonl) | Open WebUI Self-Hosted Chat | 37,010 | 11.72 MB |
-| [http-gateway/vllm-8000.jsonl](http-gateway/vllm-8000.jsonl) | vLLM / FastAPI Inference Server | 11,393 | 3.44 MB |
-| [http-gateway/localai-gateway-8080.jsonl](http-gateway/localai-gateway-8080.jsonl) | LocalAI / MCP Gateway | 39,743 | 12.81 MB |
-| [http-gateway/comfyui-8188.jsonl](http-gateway/comfyui-8188.jsonl) | ComfyUI Diffusion Workflow Engine | 31,783 | 9.77 MB |
-| [http-gateway/lm-studio-1234.jsonl](http-gateway/lm-studio-1234.jsonl) | LM Studio Desktop Server | 3,970 | 23.50 MB |
-| [http-gateway/jupyter-8888.jsonl](http-gateway/jupyter-8888.jsonl) | AI Lab / Jupyter Edge | 27,243 | 7.54 MB |
-| [http-gateway/https-edge-443.jsonl](http-gateway/https-edge-443.jsonl) | HTTPS Reverse Proxy Edge | 47,593 | 15.48 MB |
-| [http-gateway/http-edge-80.jsonl](http-gateway/http-edge-80.jsonl) | HTTP Plaintext Edge | 25,431 | 7.74 MB |
+| [http-gateway/ollama-11434.jsonl](http-gateway/ollama-11434.jsonl) | Ollama Local LLM Runtime | 23,312 | 10.30 MB |
+| [http-gateway/litellm-openai-4000.jsonl](http-gateway/litellm-openai-4000.jsonl) | LiteLLM / OpenAI-Compatible Proxy | 38,257 | 12.90 MB |
+| [http-gateway/open-webui-3000.jsonl](http-gateway/open-webui-3000.jsonl) | Open WebUI Self-Hosted Chat | 38,270 | 12.15 MB |
+| [http-gateway/vllm-8000.jsonl](http-gateway/vllm-8000.jsonl) | vLLM / FastAPI Inference Server | 11,806 | 3.57 MB |
+| [http-gateway/localai-gateway-8080.jsonl](http-gateway/localai-gateway-8080.jsonl) | LocalAI / MCP Gateway | 42,294 | 13.50 MB |
+| [http-gateway/comfyui-8188.jsonl](http-gateway/comfyui-8188.jsonl) | ComfyUI Diffusion Workflow Engine | 32,419 | 10.01 MB |
+| [http-gateway/lm-studio-1234.jsonl](http-gateway/lm-studio-1234.jsonl) | LM Studio Desktop Server | 4,062 | 23.54 MB |
+| [http-gateway/jupyter-8888.jsonl](http-gateway/jupyter-8888.jsonl) | AI Lab / Jupyter Edge | 28,434 | 7.88 MB |
+| [http-gateway/https-edge-443.jsonl](http-gateway/https-edge-443.jsonl) | HTTPS Reverse Proxy Edge | 51,160 | 16.65 MB |
+| [http-gateway/http-edge-80.jsonl](http-gateway/http-edge-80.jsonl) | HTTP Plaintext Edge | 27,325 | 8.24 MB |
 
 ## 2. Pre-HTTP TCP & TLS Connection Spans (`otel-connections/`)
 
@@ -54,11 +54,12 @@ OpenTelemetry `public.connection` spans recording TCP/TLS handshakes, SNI, and c
 | [otel-connections/connections-2026-12-24.jsonl](otel-connections/connections-2026-12-24.jsonl) | Pre-HTTP TCP/TLS connection spans (2026-12-24 UTC) | 1,747 | 201.2 KB |
 | [otel-connections/connections-2026-12-25.jsonl](otel-connections/connections-2026-12-25.jsonl) | Pre-HTTP TCP/TLS connection spans (2026-12-25 UTC) | 1,179 | 136.1 KB |
 | [otel-connections/connections-2026-12-26.jsonl](otel-connections/connections-2026-12-26.jsonl) | Pre-HTTP TCP/TLS connection spans (2026-12-26 UTC) | 1,141 | 131.7 KB |
-| [otel-connections/connections-2026-12-27.jsonl](otel-connections/connections-2026-12-27.jsonl) | Pre-HTTP TCP/TLS connection spans (2026-12-27 UTC) | 244 | 28.3 KB |
+| [otel-connections/connections-2026-12-27.jsonl](otel-connections/connections-2026-12-27.jsonl) | Pre-HTTP TCP/TLS connection spans (2026-12-27 UTC) | 2,118 | 246.1 KB |
+| [otel-connections/connections-2026-12-28.jsonl](otel-connections/connections-2026-12-28.jsonl) | Pre-HTTP TCP/TLS connection spans (2026-12-28 UTC) | 532 | 61.7 KB |
 
 ## 3. Host Runtime Security Logs (`falco/`)
 
-Falco host syscall and container runtime security alerts (2026-11-25 to 2026-12-27 UTC).
+Falco host syscall and container runtime security alerts (2026-11-25 to 2026-12-28 UTC).
 
 | Log File | Coverage | Records | Size |
 |---|---|---:|---:|
@@ -87,4 +88,5 @@ Falco host syscall and container runtime security alerts (2026-11-25 to 2026-12-
 | [falco/falco-2026-12-24.jsonl](falco/falco-2026-12-24.jsonl) | Falco host runtime security alerts (2026-12-24 UTC) | 24 | 6.6 KB |
 | [falco/falco-2026-12-25.jsonl](falco/falco-2026-12-25.jsonl) | Falco host runtime security alerts (2026-12-25 UTC) | 59 | 56.0 KB |
 | [falco/falco-2026-12-26.jsonl](falco/falco-2026-12-26.jsonl) | Falco host runtime security alerts (2026-12-26 UTC) | 24 | 6.6 KB |
-| [falco/falco-2026-12-27.jsonl](falco/falco-2026-12-27.jsonl) | Falco host runtime security alerts (2026-12-27 UTC) | 6 | 1.7 KB |
+| [falco/falco-2026-12-27.jsonl](falco/falco-2026-12-27.jsonl) | Falco host runtime security alerts (2026-12-27 UTC) | 24 | 6.6 KB |
+| [falco/falco-2026-12-28.jsonl](falco/falco-2026-12-28.jsonl) | Falco host runtime security alerts (2026-12-28 UTC) | 6 | 1.7 KB |
